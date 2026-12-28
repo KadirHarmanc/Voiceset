@@ -1,0 +1,313 @@
+import SwiftUI
+import AppKit
+
+struct Channel: Decodable, Identifiable, Equatable {
+    let id: Int
+    let title, origin, mode: String
+    let win, index: Int
+    let active, audible, empty, changed, group, from: Bool
+    var volume, balance: Int
+    var muted: Bool
+    var host: String {
+        let host = URL(string: origin)?.host ?? origin
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+    var site: String {
+        let names = ["meet.google.com":"Google Meet","youtube.com":"YouTube",
+                     "music.youtube.com":"YouTube Music","open.spotify.com":"Spotify",
+                     "instagram.com":"Instagram","discord.com":"Discord","twitch.tv":"Twitch",
+                     "tiktok.com":"TikTok","web.whatsapp.com":"WhatsApp","netflix.com":"Netflix",
+                     "music.apple.com":"Apple Music","soundcloud.com":"SoundCloud"]
+        return names[host] ?? host
+    }
+    var subtitle: String {
+        let suffix = " - " + site
+        let text = title.hasSuffix(suffix) ? String(title.dropLast(suffix.count)) : title
+        return text == site ? "Pencere \(win) · Sekme \(index)" : text
+    }
+}
+struct Update: Decodable {
+    let type: String
+    var message, origin, png: String?
+    var id, solo: Int?
+    var entries: [Channel]?
+    var first, last, activationEvents: Bool?
+}
+
+final class Mixer: ObservableObject {
+    @Published var tabs = [Channel]()
+    @Published var connected = false
+    @Published private(set) var icons = [Int:NSImage]()
+    @Published var warning = ""
+    @Published var selected: Int? = nil
+    @Published var solo = 0
+    @Published var all = true
+    @Published var searching = false
+    @Published var aligned = false
+    @Published private(set) var expanded = false
+    @Published var query = ""
+    @Published var favorites = Set<Int>()
+    @Published var pinned = UserDefaults.standard.object(forKey:"alwaysTop") as? Bool ?? true
+    @Published var systemShown = UserDefaults.standard.object(forKey:"miniOutput") as? Bool ?? false
+    @Published var device = ""
+    @Published var macVolume = 0
+    @Published var macMute = false
+    @Published var canSet = false
+    @Published var canMute = false
+    var onShow: ()->Void = {}
+    var onHide: ()->Void = {}
+    var onAttach: ()->Void = {}
+    var onPin: (Bool)->Void = {_ in}
+    let link = ChromeLink()
+    private let audio = OutputVolume()
+    private var timer: Timer?
+    private var staged = [Channel]()
+    private var previousActive: Set<Int>?
+    private var requestedTab: Int?
+    private var pending = [String: [String:Any]]()
+    private var localEdits = [Int:Date]()
+    private var flushing = false
+    private var expiration: DispatchWorkItem?
+
+    // The bridge orders complete snapshots by last use across all windows.
+    // Background playback and local level changes must never change this order.
+    var visible: [Channel] {
+        let q = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !q.isEmpty {
+            return tabs.filter { t in
+                "\(t.title) \(t.site) \(t.host) \(t.win).\(t.index)".localizedCaseInsensitiveContains(q)
+            }
+        }
+        let list = all ? tabs : tabs.filter {
+            $0.audible || $0.changed || $0.muted || favorites.contains($0.id) || $0.id == selected
+        }
+        guard !favorites.isEmpty else { return list }
+        return list.filter { favorites.contains($0.id) } + list.filter { !favorites.contains($0.id) }
+    }
+    var showingList: Bool { expanded || searching }
+    var displayed: [Channel] {
+        let rows = visible
+        return showingList ? rows : Array(rows.prefix(PanelGeometry.compactRows))
+    }
+
+    func toggleExpanded() {
+        if expanded { selected=nil }
+        expanded = !expanded && visible.count > PanelGeometry.compactRows
+    }
+    func closeSearch() {
+        selected=nil
+        searching=false
+        query=""
+    }
+    func reopen() {
+        closeSearch()
+        expanded=false
+    }
+    func toggleFavorite(_ row:Channel) {
+        if favorites.contains(row.id) { favorites.remove(row.id) }
+        else { favorites.insert(row.id) }
+        if !displayed.contains(where:{$0.id == selected}) { selected=nil }
+    }
+    func name(for row:Channel) -> String {
+        let names = ["Google Meet":"Meet", "studio.youtube.com":"YT Studio",
+                     "YouTube Music":"YT Music","github.com":"GitHub", "search.google.com":"Search",
+                     "google.com":"Google", "mail.google.com":"Gmail", "docs.google.com":"Docs",
+                     "drive.google.com":"Drive", "chatgpt.com":"ChatGPT","x.com":"X",
+                     "appstoreconnect.apple.com":"App Store","collectui.com":"Collect UI", "modal.com":"Modal","claude.ai":"Claude", "reddit.com":"Reddit", "figma.com":"Figma"]
+        let site = row.site
+        let stem = site.hasSuffix(".com") ? String(site.dropLast(4)) : site
+        let name = names[site] ?? stem.prefix(1).uppercased() + stem.dropFirst()
+        // Tab labels follow their Chrome positions, never their changing recency rank.
+        let siblings = tabs.filter { $0.site == site }
+        guard siblings.count > 1 else { return name }
+        let number = 1 + siblings.filter { ($0.win,$0.index) < (row.win,row.index) }.count
+        return "\(name.prefix(9)) · \(number)"
+    }
+    var height: CGFloat {
+        let rows = displayed
+        let count = max(1,min(PanelGeometry.maxRows,rows.count)) + (systemShown ? 1 : 0)
+        return PanelGeometry.top + PanelGeometry.bottom + CGFloat(count)*PanelGeometry.rowHeight +
+            (warning.isEmpty ? 0 : 44)
+    }
+    func setup() {
+        updateOutput()
+        timer = Timer.scheduledTimer(withTimeInterval:1.0,repeats:true) { [weak self] _ in self?.updateOutput() }
+        do { try registerChrome() }
+        catch { self.warning = "Chrome bağlantısı kurulamadı. \(error.localizedDescription)" }
+        link.start(onMessage:{[weak self] data in self?.receive(data)},onStatus:{[weak self] live in
+            guard let self else {return}
+            self.connected = live
+            if live { self.send("list") }
+            else {
+                self.previousActive=nil; self.requestedTab=nil
+                self.tabs=[]; self.staged=[]; self.icons=[:]; self.reopen(); self.solo=0
+            }
+        })
+    }
+    private func registerChrome() throws {
+        guard let executable = Bundle.main.executableURL else {throw CocoaError(.fileNoSuchFile)}
+        let helper = executable.deletingLastPathComponent().appendingPathComponent("TabBridge")
+        let name = "local.sekmesesleri.desktop"
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Google/Chrome/NativeMessagingHosts")
+        let file = dir.appendingPathComponent(name+".json")
+        let host: [String:Any] = [
+            "name":name, "description":"Sekme sesleri", "type":"stdio", "path":helper.path,
+            "allowed_origins":[BrowserIdentity.origin]
+        ]
+        let data = try JSONSerialization.data(withJSONObject:host,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        if (try? Data(contentsOf:file)) != data { try data.write(to:file,options:.atomic) }
+    }
+    func updateOutput() {
+        let s = audio.snapshot()
+        if device != s.name { device=s.name }
+        if macVolume != s.volume { macVolume=s.volume }
+        if macMute != s.muted { macMute=s.muted }
+        if canSet != s.canSetVolume {canSet=s.canSetVolume}
+        if canMute != s.canMute {canMute=s.canMute}
+    }
+    func changeOutput(_ value:Int) {
+        guard canSet else {return}
+        audio.setVolume(value)
+        if macMute && canMute && value > 0 { audio.setMuted(false) }
+        updateOutput()
+    }
+    func muteOutput() {
+        if canMute { audio.setMuted(!macMute);updateOutput() }
+    }
+    // Ask only for visible tabs. Images live in RAM until the tab closes or
+    // leaves its origin. Never pass a favicon URL to a network client on Mac.
+    func loadIcon(_ tab:Channel) {
+        guard connected, icons[tab.id] == nil else {return}
+        send("icon",tab)
+    }
+    private func acceptIcon(_ message:Update) {
+        guard let id=message.id, let origin=message.origin,
+              tabs.contains(where:{$0.id==id && $0.origin==origin}),
+              let str=message.png, str.count<=22000,
+              let png=Data(base64Encoded:str), png.count>=24,
+              png.prefix(8).elementsEqual([137,80,78,71,13,10,26,10]),
+              (1...128).contains(png[16..<20].reduce(0){$0*256+Int($1)}),
+              (1...128).contains(png[20..<24].reduce(0){$0*256+Int($1)}),
+              let image=NSImage(data:png), image.isValid else {return}
+        icons[id]=image
+    }
+    func receive(_ data:Data) {
+        guard let m = try? JSONDecoder().decode(Update.self,from:data) else {return}
+        switch m.type {
+        case "show": requestedTab=m.id;all=true;onShow()
+        case "hide": onHide()
+        case "icon":acceptIcon(m)
+        case "error":
+            if let id=m.id {localEdits[id]=nil}
+            switch m.message {
+            case "access":warn("Sekmeyi açıp Chrome’daki hoparlöre tıkla. Sonra tekrar dene.")
+            case "grant":warn("Sesini bağlamak istediğin sekmede ⌥⇧A tuşlarına bas.")
+            default:warn(m.message ?? "Ses değiştirilemedi.")
+            }
+        case "tabs":
+            if m.first == true { staged=[] }
+            staged.append(contentsOf:m.entries ?? [])
+            guard m.last == true else {return}
+            // A running pre-2.5 companion can keep its audio session until Chrome
+            // restarts. Compare complete snapshots only for that older protocol.
+            if m.activationEvents != true {
+                let active = Set(staged.filter(\.active).map(\.id))
+                if let previousActive, previousActive != active,
+                   requestedTab.map({ !active.contains($0) }) ?? true {
+                    onHide()
+                }
+                previousActive = active
+            }
+            requestedTab = nil
+            let ids = Set(staged.map(\.id))
+            if let selected, !ids.contains(selected) { self.selected=nil }
+            favorites.formIntersection(ids)
+            var values = staged
+            for i in values.indices {
+                let id=values[i].id
+                if let edit=localEdits[id], edit.timeIntervalSinceNow > -0.21,
+                   let old=tabs.first(where:{$0.id==id && $0.origin==values[i].origin}) {
+                    values[i].volume=old.volume;values[i].balance=old.balance;values[i].muted=old.muted
+                } else {localEdits[id]=nil}
+            }
+            if tabs != values {
+                let incoming=Dictionary(values.map {($0.id,$0.origin)},uniquingKeysWith:{_,new in new})
+                for old in tabs where icons[old.id] != nil && incoming[old.id] != old.origin {
+                    icons[old.id]=nil
+                }
+                tabs = values
+                if !searching && visible.count <= PanelGeometry.compactRows && expanded {
+                    expanded=false
+                }
+                if let selected, !displayed.contains(where:{$0.id == selected}) {
+                    self.selected=nil
+                }
+            }
+            if solo != (m.solo ?? 0) {solo=m.solo ?? 0}
+        default:break
+        }
+    }
+    func warn(_ text:String) {
+        warning=text
+        DispatchQueue.main.asyncAfter(deadline:.now()+8) { [weak self] in
+            if self?.warning == text {self?.warning=""}
+        }
+    }
+    func send(_ op:String,_ row:Channel?=nil,_ props:[String:Any]=[:]) {
+        var message=props
+        message["op"]=op
+        if let row {message["id"]=row.id;message["origin"]=row.origin}
+        if let row,op=="level" || op=="balance" {
+            pending["\(row.id)-\(op)"]=message
+            if !flushing {
+                flushing=true
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.03) { [weak self] in self?.flush() }
+            }
+            expiration?.cancel()
+            let work=DispatchWorkItem { [weak self] in self?.send("list") }
+            expiration=work
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.31,execute:work)
+            return
+        }
+        if op == "icon" {write(message);return}
+        if let row {localEdits[row.id]=nil}
+        flush()
+        write(message)
+    }
+    private func write(_ msg:[String:Any]) {
+        if let data=try? JSONSerialization.data(withJSONObject:msg) { link.send(data) }
+    }
+    func flush() {
+        for msg in pending.values { write(msg) }
+        pending.removeAll();flushing=false
+    }
+    func level(_ row:Channel,_ v:Int) {
+        guard let i=tabs.firstIndex(where:{$0.id==row.id}) else {return}
+        let v=max(0,min(100,v))
+        localEdits[row.id]=Date()
+        if v>0 { tabs[i].volume=v }
+        tabs[i].muted = v==0
+        send("level",row,["volume":v])
+    }
+    func balance(_ row:Channel,_ v:Int) {
+        guard let i=tabs.firstIndex(where:{$0.id==row.id}) else {return}
+        localEdits[row.id]=Date()
+        tabs[i].balance=v
+        send("balance",row,["balance":v])
+    }
+    func setPin() {
+        pinned.toggle()
+        UserDefaults.standard.set(pinned,forKey:"alwaysTop")
+        onPin(pinned)
+    }
+    func toggleOutput() {
+        systemShown.toggle()
+        UserDefaults.standard.set(systemShown,forKey:"miniOutput")
+    }
+    func shutdown() {
+        timer?.invalidate()
+        flush()
+        link.stop()
+    }
+}

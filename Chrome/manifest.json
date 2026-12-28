@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "Sekme sesleri",
+  "version": "2.5.0",
+  "description": "Mac’teki ses denetimine açık web sekmelerini bağlar.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "favicon",
+    "storage",
+    "scripting",
+    "offscreen",
+    "tabCapture",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "incognito": "not_allowed",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "Masaüstü ses panelini göster",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+V",
+        "mac": "Option+Shift+V"
+      }
+    },
+    "connect-audio": {
+      "suggested_key": {
+        "default": "Alt+Shift+A",
+        "mac": "Option+Shift+A"
+      },
+      "description": "Aktif sekmenin ses çıkışını doğrudan mikserden geçir"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self'; img-src 'self' data:; base-uri 'none'"
+  },
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ]
+}
