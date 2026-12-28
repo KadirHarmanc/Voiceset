@@ -28,6 +28,12 @@ open build/SekmeSesleri.app
 
 Uygulama ile yardımcı klasörünü yan yana tut. Uygulama yerel mesajlaşma iznini bu klasörün konumuna göre ayarlar. İkisini taşırsan uygulamayı yeni yerinden başlat ve Chrome yardımcısını yeni konumundan yükle. Yerel derleme Apple tarafından noter onayı almamıştır.
 
+## Mac ile birlikte başlatma
+
+Uygulama açıldığında menü çubuğunda yalnızca sürgü simgesi görünür. Paneli simgeye tıklayarak veya Chrome’da **⌥ ⇧ V** ile açabilirsin.
+
+Otomatik başlatmak için **Sistem Ayarları → Genel → Oturum Açma Öğeleri ve Genişletmeler** bölümünde **Oturum Açıldığında Aç** listesindeki **+** düğmesiyle `SekmeSesleri.app` dosyasını ekle. Otomatik başlatmayı kapatmak için aynı listeden uygulamayı seçip **−** düğmesine bas.
+
 ## Kontroller
 
 | İşlem | Nasıl yapılır? |

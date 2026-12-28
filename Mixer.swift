@@ -61,6 +61,7 @@ final class Mixer: ObservableObject {
     let link = ChromeLink()
     private let audio = OutputVolume()
     private var timer: Timer?
+    private var panelVisible = false
     private var staged = [Channel]()
     private var previousActive: Set<Int>?
     private var requestedTab: Int?
@@ -132,8 +133,6 @@ final class Mixer: ObservableObject {
             (warning.isEmpty ? 0 : 44)
     }
     func setup() {
-        updateOutput()
-        timer = Timer.scheduledTimer(withTimeInterval:1.0,repeats:true) { [weak self] _ in self?.updateOutput() }
         do { try registerChrome() }
         catch { self.warning = "Chrome bağlantısı kurulamadı. \(error.localizedDescription)" }
         link.start(onMessage:{[weak self] data in self?.receive(data)},onStatus:{[weak self] live in
@@ -160,7 +159,15 @@ final class Mixer: ObservableObject {
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         if (try? Data(contentsOf:file)) != data { try data.write(to:file,options:.atomic) }
     }
-    func updateOutput() {
+    func setPanelVisible(_ visible:Bool) {
+        panelVisible = visible
+        timer?.invalidate()
+        timer = nil
+        guard visible && systemShown else { return }
+        updateOutput()
+        timer = Timer.scheduledTimer(withTimeInterval:1.0,repeats:true) { [weak self] _ in self?.updateOutput() }
+    }
+    private func updateOutput() {
         let s = audio.snapshot()
         if device != s.name { device=s.name }
         if macVolume != s.volume { macVolume=s.volume }
@@ -346,10 +353,11 @@ final class Mixer: ObservableObject {
     }
     func toggleOutput() {
         systemShown.toggle()
+        setPanelVisible(panelVisible)
         UserDefaults.standard.set(systemShown,forKey:"miniOutput")
     }
     func shutdown() {
-        timer?.invalidate()
+        setPanelVisible(false)
         flush()
         link.stop()
     }

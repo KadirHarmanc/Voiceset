@@ -10,7 +10,7 @@ final class DesktopPanel: NSPanel {
 @MainActor
 final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let state = Mixer()
-    private var panel: DesktopPanel!
+    private var panel: DesktopPanel?
     private var item: NSStatusItem!
     private weak var watchedWindow: NSWindow?
     private var outsideClick: Any?
@@ -44,9 +44,24 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.action = #selector(toggle)
             button.target = self
         }
-        panel = DesktopPanel(contentRect:NSRect(x:0,y:0,width:PanelGeometry.width,height:state.height),
+        state.onHide = { [weak self] in self?.hide() }
+        state.onShow = { [weak self] in self?.show() }
+        state.onAttach = { [weak self] in
+            self?.detached = false
+            self?.place()
+        }
+        state.onPin = { [weak self] enabled in self?.panel?.level = enabled ? .floating : .normal }
+        state.setup()
+    }
+
+    // Login creates only the status item. The panel and its SwiftUI hierarchy
+    // are created on demand by the menu button or an explicit Chrome request.
+    private func ensurePanel() -> DesktopPanel {
+        if let panel { return panel }
+        let panel = DesktopPanel(contentRect:NSRect(x:0,y:0,width:PanelGeometry.width,height:state.height),
             styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.animationBehavior = .none
         panel.title = "Sekme sesleri"
         panel.backgroundColor = .clear
@@ -70,15 +85,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.autoresizingMask = [.width,.height]
         view.frame = panel.contentView!.bounds
         panel.contentView = view
-        state.onHide = { [weak self] in self?.hide() }
-        state.onShow = { [weak self] in self?.show() }
-        state.onAttach = { [weak self] in
-            self?.detached = false
-            self?.place()
-        }
-        state.onPin = { [weak self] enabled in self?.panel.level = enabled ? .floating : .normal }
-        state.setup()
-        show()
+        self.panel = panel
+        return panel
     }
 
     private func follow(_ window: NSWindow) {
@@ -90,7 +98,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func iconMoved(_ note: Notification) {
-        guard panel.isVisible, !detached else { return }
+        guard panel?.isVisible == true, !detached else { return }
         place()
     }
 
@@ -144,6 +152,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show() {
         detached = false
         state.reopen()
+        let panel = ensurePanel()
         place()
         let entering = !panel.isVisible || hiding
         pendingHide?.cancel()
@@ -167,11 +176,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else { panel.alphaValue = 1 }
         // AppKit may finish laying out the status item after the first app frame.
         DispatchQueue.main.asyncAfter(deadline:.now()+0.2) { [weak self] in
-            guard let self, self.panel.isVisible, !self.hiding else { return }
-            if self.panel.alphaValue < 1 { self.panel.alphaValue = 1 }
+            guard let self, let panel = self.panel, panel.isVisible, !self.hiding else { return }
+            if panel.alphaValue < 1 { panel.alphaValue = 1 }
             if !self.detached { self.place() }
         }
-        state.updateOutput()
+        state.setPanelVisible(true)
         state.send("list")
     }
 
@@ -182,13 +191,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func dismissImmediately() {
         stopWatchingClicks()
+        state.setPanelVisible(false)
         pendingHide?.cancel()
         pendingHide = nil
-        panel.orderOut(nil)
+        panel?.orderOut(nil)
     }
 
     private func hide() {
-        guard panel.isVisible, !hiding else {return}
+        guard let panel, panel.isVisible, !hiding else {return}
+        state.setPanelVisible(false)
         stopWatchingClicks()
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.orderOut(nil)
@@ -198,7 +209,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Order it out on a deadline and cancel that action if reopened mid-fade.
         let duration = 0.10
         let close = DispatchWorkItem { [weak self] in
-            self?.panel.orderOut(nil)
+            self?.panel?.orderOut(nil)
             self?.pendingHide = nil
         }
         pendingHide = close
@@ -210,9 +221,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggle() {
-        if !hiding && panel.isVisible { hide() }
+        if !hiding && panel?.isVisible == true { hide() }
         else { show() }
     }
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool { show(); return true }
+    func applicationShouldOpenUntitledFile(_ sender:NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool { false }
     func applicationWillTerminate(_ notification:Notification){ stopWatchingClicks(); state.shutdown() }
 }
