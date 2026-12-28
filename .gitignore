@@ -1,0 +1,8 @@
+/build/
+/SekmeSesleri/
+*.app/
+*.zip
+.DS_Store
+*.xcuserstate
+xcuserdata/
+node_modules/
