@@ -11,6 +11,31 @@ Chrome’da her sekmenin sesini Mac’in menü çubuğundan ayrı ayrı ayarla. 
 - **Ders izlerken müziği kıs.** YouTube sürgüsünü %75’e, Spotify’ı %20’ye getir. Kesin bir değer için site adına tıkla, sayıyı yaz ve Enter’a bas. Açık sekmen değişmez.
 - **Toplantıya odaklan.** Meet satırının sesi açıksa sağ tıkla ve **Yalnız dinle** seç. Görüşme bitince aynı menüden **Diğer sesleri geri aç** seçeneğine bas. Önceden susturduğun sekmeler sessiz kalır.
 
+## Yapay zekâ ile kurulum
+
+Mac’inde uygulama kurabilen bir asistana aşağıdaki metni kopyalayabilirsin.
+
+```text
+https://github.com/KadirHarmanc/Voiceset deposundaki README’yi izleyerek
+Mac uygulamasını ve Chrome yardımcısını kur. Kuruluysa mevcut kopyayı kullan.
+
+Bana “Mac’te oturum açtığında Voiceset otomatik başlasın mı?” diye sor.
+Yalnızca evet dersem SekmeSesleri.app’i oturum açma öğelerine ekle.
+Zaten listedeyse ikinci kez ekleme. Onay vermezsem mevcut ayarı koru.
+
+Otomatik başlatmayı seçersem uygulamanın listede olduğunu doğrula.
+Açılışta yalnızca menü çubuğu simgesi görünsün. Simgeye tıklayınca panelin
+açıldığını, dışarı tıklayınca kapandığını kontrol et.
+```
+
+Voiceset zaten kuruluysa ve yalnızca otomatik başlatmayı açmak istiyorsan şu kısa istek yeterli.
+
+```text
+Mac’te oturum açtığımda Voiceset otomatik başlasın. Kurulu SekmeSesleri.app’i
+oturum açma öğelerine bir kez ekle ve kaydı doğrula. Panel kapalı kalsın,
+sağ üstte yalnızca menü çubuğu simgesi görünsün.
+```
+
 ## Kurulum
 
 Apple işlemcili bir Mac, macOS 26 veya üstü, macOS 26 SDK’sını içeren Xcode ve Chrome 116 veya üstü gerekir. Terminal’de şu komutları çalıştır.
@@ -30,9 +55,9 @@ Uygulama ile yardımcı klasörünü yan yana tut. Uygulama yerel mesajlaşma iz
 
 ## Mac ile birlikte başlatma
 
-Uygulama açıldığında menü çubuğunda yalnızca sürgü simgesi görünür. Paneli simgeye tıklayarak veya Chrome’da **⌥ ⇧ V** ile açabilirsin.
+**Otomatik başlatma isteğe bağlıdır.** Normal kurulum oturum açma öğelerini değiştirmez. Uygulama başladığında menü çubuğunda yalnızca sürgü simgesi görünür. Paneli simgeye tıklayarak veya Chrome’da **⌥ ⇧ V** ile açabilirsin.
 
-Otomatik başlatmak için **Sistem Ayarları → Genel → Oturum Açma Öğeleri ve Genişletmeler** bölümünde **Oturum Açıldığında Aç** listesindeki **+** düğmesiyle `SekmeSesleri.app` dosyasını ekle. Otomatik başlatmayı kapatmak için aynı listeden uygulamayı seçip **−** düğmesine bas.
+Otomatik başlatmak için **Sistem Ayarları → Genel → Oturum Açma Öğeleri ve Genişletmeler** bölümünde **Oturum Açıldığında Aç** listesindeki **+** düğmesiyle kurulu `SekmeSesleri.app` dosyasını ekle. Kaynaktan derlediysen dosya `build/SekmeSesleri.app` konumundadır. Otomatik başlatmayı kapatmak için aynı listeden uygulamayı seçip **−** düğmesine bas.
 
 ## Kontroller
 
