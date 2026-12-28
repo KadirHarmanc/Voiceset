@@ -98,7 +98,21 @@ import Foundation
         packet([],events:true)
         precondition(hides==3 && shows==2)
         precondition(state.displayed.isEmpty && state.height==73)
+        // Bridge migration carries only settings under a one-way page key.
+        func legacy(_ id:Int,_ volume:Int,group:Bool = false) -> Channel {
+            Channel(id:id,title:"Lecture",origin:"https://player.test",mode:"media",win:1,index:id,
+                    active:false,audible:false,empty:false,changed:true,group:group,from:false,
+                    volume:volume,balance:0,muted:true)
+        }
+        let migration = Mixer.migration([legacy(1,26)])!
+        let raw = String(decoding:migration,as:UTF8.self)
+        precondition(!raw.contains("Lecture") && !raw.contains("player.test"))
+        precondition(raw.contains("4e24c4812d7631385c222bf9efa1fcb985871322cc5d22b4426a84b0022f4aaf") && raw.contains(#""muted":true"#))
+        precondition(Mixer.migration([legacy(1,100,group:true)]) == nil)
+        precondition(Mixer.migration([legacy(1,20),legacy(2,50)]) == nil)
+        precondition(String(decoding:Mixer.migration([legacy(1,26,group:true)])!,as:UTF8.self).contains(#""muted":false"#))
         state.shutdown()
+        print("PASS · Özel başlıklar saklanmadan ses ayarlarının aktarımı")
         print("PASS · 156 sekme, genişletme, arama, satır içi düzenleme, sabitleme ve bağımsız ses düzeyleri")
     }
 }

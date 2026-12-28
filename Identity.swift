@@ -17,3 +17,21 @@ enum BrowserIdentity {
     }
     static var origin:String { origin(for:companion) }
 }
+
+// A pre-2.6 Chrome worker can remain alive until the browser quits. Hand off
+// only its non-default levels to the next worker, even before the UI launches.
+enum LegacyLevels {
+    private static let directory = URL.applicationSupportDirectory
+        .appendingPathComponent("SekmeSesleri",isDirectory:true)
+    static let file = directory.appendingPathComponent("pending-levels.json")
+    static func store(_ data:Data) throws {
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,
+                                               attributes:[.posixPermissions:0o700])
+        try data.write(to:file,options:.atomic)
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+    }
+    static func match(origin:String, title:String) -> String {
+        SHA256.hash(data:Data((origin+"\0"+title).utf8)).map { String(format:"%02x",$0) }.joined()
+    }
+    static func clear() { try? FileManager.default.removeItem(at:file) }
+}

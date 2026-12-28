@@ -52,6 +52,13 @@ struct TabBridge {
     static func main() {
         guard CommandLine.arguments.dropFirst().first == BrowserIdentity.origin else { exit(64) }
         signal(SIGPIPE, SIG_IGN)
+        if let payload = try? Data(contentsOf:LegacyLevels.file),
+           payload.count < maxLength {
+            var length = UInt32(payload.count)
+            var frame = Data(bytes:&length,count:4)
+            frame.append(payload)
+            guard writeAll(STDOUT_FILENO,frame) else {return}
+        }
         var app: Int32 = -1
         var fromChrome = Data()
         var fromApp = Data()
@@ -91,6 +98,12 @@ struct TabBridge {
                     if fromChrome.count < 4 + length { break }
                     var line = Data(fromChrome.dropFirst(4).prefix(length))
                     fromChrome.removeFirst(4 + length)
+                    if line.count < 64,
+                       let ack = try? JSONSerialization.jsonObject(with:line) as? [String:String],
+                       ack["type"] == "imported" {
+                        LegacyLevels.clear()
+                        continue
+                    }
                     if line.contains(10) {
                         guard let object = try? JSONSerialization.jsonObject(with:line),
                               let compact = try? JSONSerialization.data(withJSONObject:object) else { continue }

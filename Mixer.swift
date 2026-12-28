@@ -31,7 +31,7 @@ struct Update: Decodable {
     var message, origin, png: String?
     var id, solo: Int?
     var entries: [Channel]?
-    var first, last, activationEvents: Bool?
+    var first, last, activationEvents, remembersLevels: Bool?
 }
 
 final class Mixer: ObservableObject {
@@ -64,6 +64,8 @@ final class Mixer: ObservableObject {
     private var staged = [Channel]()
     private var previousActive: Set<Int>?
     private var requestedTab: Int?
+    private var legacyWorker = false
+    private var lastMigration: Data?
     private var pending = [String: [String:Any]]()
     private var localEdits = [Int:Date]()
     private var flushing = false
@@ -192,6 +194,41 @@ final class Mixer: ObservableObject {
               let image=NSImage(data:png), image.isValid else {return}
         icons[id]=image
     }
+    // Titles and origins from the old protocol never go to disk. Skip
+    // ambiguous matches and never turn a temporary solo into a saved mute.
+    static func migration(_ rows:[Channel]) -> Data? {
+        let groups = Dictionary(grouping:rows,by:{ $0.origin+"\0"+$0.title })
+        var values = [String:[String:Any]]()
+        for group in groups.values where group.count == 1 {
+            let t = group[0]
+            let muted = t.muted && !t.group
+            guard t.changed, t.volume != 100 || muted || t.balance != 0 else { continue }
+            values[LegacyLevels.match(origin:t.origin,title:t.title)] = [
+                "volume":t.volume, "muted":muted, "balance":t.balance
+            ]
+            if values.count >= 512 {break}
+        }
+        guard !values.isEmpty else {return nil}
+        return try? JSONSerialization.data(withJSONObject:["op":"importLevels","values":values],options:.sortedKeys)
+    }
+
+    private func saveForUpgrade(_ rows:[Channel]) {
+        guard connected, legacyWorker, !rows.isEmpty else {return}
+        let data = Self.migration(rows)
+        if let data {
+            if data != lastMigration {
+                do { try LegacyLevels.store(data) }
+                catch {
+                    if warning.isEmpty { warn("Önceki ses ayarları kaydedilemedi.") }
+                    return
+                }
+            }
+        } else if lastMigration != nil {
+            LegacyLevels.clear()
+        }
+        lastMigration = data
+    }
+
     func receive(_ data:Data) {
         guard let m = try? JSONDecoder().decode(Update.self,from:data) else {return}
         switch m.type {
@@ -220,6 +257,8 @@ final class Mixer: ObservableObject {
                 previousActive = active
             }
             requestedTab = nil
+            legacyWorker = m.remembersLevels != true
+            if legacyWorker { saveForUpgrade(staged) }
             let ids = Set(staged.map(\.id))
             if let selected, !ids.contains(selected) { self.selected=nil }
             favorites.formIntersection(ids)
@@ -255,6 +294,10 @@ final class Mixer: ObservableObject {
         }
     }
     func send(_ op:String,_ row:Channel?=nil,_ props:[String:Any]=[:]) {
+        if op == "resetAll" && connected {
+            LegacyLevels.clear()
+            lastMigration = nil
+        }
         var message=props
         message["op"]=op
         if let row {message["id"]=row.id;message["origin"]=row.origin}

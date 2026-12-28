@@ -1,5 +1,6 @@
 'use strict';
 importScripts('media.js');
+importScripts('preferences.js');
 
 const session = chrome.storage.session;
 
@@ -79,6 +80,7 @@ async function connect(t,s) {
       try { streamId = await chrome.tabCapture.getMediaStreamId({targetTabId:id}); }
       catch { throw Error('grant'); }
       await engine('start',id,{streamId,volume:s.volume,muted});
+      if (s.balance) await engine('set',id,{balance:s.balance});
       // Undo media attenuation only after the stream has its own gain.
       if (s.volume !== 100) await media(id,100);
       if (originOf(await webTab(id)) !== originOf(t)) throw Error('Sekme adresi değişti.');
@@ -96,13 +98,49 @@ async function connect(t,s) {
   });
 }
 
-async function setMute(t,s,muted,group=false) {
+async function remember(t,s) {
+  if (!s.page) s.page = await preferences.page(t);
+  await save(t.id,s);
+  await preferences.remember(t,s);
+}
+
+// Restoring a level must not initiate tab capture, wake discarded pages,
+// or undo a mute that the user set in Chrome.
+let resetEpoch = 0;
+async function restorePage(t,tabs) {
+  if (!isWeb(t) || t.discarded) return;
+  const epoch = resetEpoch;
+  const pref = await preferences.find(t,tabs);
+  if (!pref || epoch !== resetEpoch) return;
+  const current = await webTab(t.id);
+  if (current.url !== t.url || current.discarded || epoch !== resetEpoch) return;
+  const s = {...initial(),...pref,origin:originOf(t)};
+  if (s.muted && !current.mutedInfo?.muted) await chrome.tabs.update(t.id,{muted:true});
+  if (s.volume !== 100) {
+    try {
+      const stats = await media(t.id,s.volume);
+      s.empty = !stats.count || (current.audible && !stats.playing);
+    } catch { s.empty = true; } // retry at document completion or first playback
+  }
+  if (epoch !== resetEpoch) return reset(t.id,s,t);
+  await save(t.id,s);
+}
+async function restoreOpen() {
+  const tabs = await chrome.tabs.query({});
+  await Promise.allSettled(tabs.filter(isWeb).map(t => serial(t.id,async () => {
+    if (!(await session.get(key(t.id)))[key(t.id)]) await restorePage(t,tabs);
+  })));
+  schedule();
+}
+
+async function setMute(t,s,muted,group=false,temporary=false) {
   if (streamMode(s)) await engine('set',t.id,{muted});
   else await chrome.tabs.update(t.id,{muted});
   s.muted = muted;
   s.group = group && muted;
   s.origin = originOf(t);
-  await save(t.id,s);
+  if (temporary) await save(t.id,s);
+  else await remember(t,s);
 }
 async function level(t,s,volume) {
   if (!Number.isFinite(volume)) throw Error('Geçersiz ses seviyesi.');
@@ -120,7 +158,7 @@ async function level(t,s,volume) {
     if (silent(t,s)) await chrome.tabs.update(t.id,{muted:false});
   }
   Object.assign(s,{volume,muted:false,group:false,origin:originOf(t)});
-  await save(t.id,s);
+  await remember(t,s);
 }
 
 async function reset(id,s,t,expired=false) {
@@ -160,7 +198,7 @@ async function list() {
       win:t.windowId,index:t.index+1,active:Boolean(t.active),balance:s.balance||0,
       audible:Boolean(t.audible),muted:silent(t,s),volume:s.volume,mode:s.mode,
       empty:Boolean(s.empty),group:Boolean(s.group),from:t.id === data.from,
-      changed:Boolean(data[key(t.id)] && (s.volume !== 100 || streamMode(s) || s.muted))
+      changed:Boolean(data[key(t.id)] && (s.volume !== 100 || streamMode(s) || s.muted || s.balance))
     };
   });
   return {entries,visits,note:data.note || ''};
@@ -169,6 +207,10 @@ async function dispatch(m) {
   if (m.op === 'list') return list();
   if (m.op === 'clearNote') return session.remove('note');
   if (m.op === 'group' || m.op === 'resetAll') {
+    if (m.op === 'resetAll') {
+      resetEpoch++;
+      await preferences.clear();
+    }
     const {entries} = await list();
     const chosen = entries.filter(e => m.op === 'resetAll' ? e.changed :
       m.restore ? e.group : !e.muted && m.ids?.includes(e.id));
@@ -180,7 +222,7 @@ async function dispatch(m) {
       if (m.restore && !streamMode(s) && t.mutedInfo?.extensionId !== chrome.runtime.id) {
         return save(id,{...s,muted:false,group:false});
       }
-      return setMute(t,s,!m.restore,!m.restore);
+      return setMute(t,s,!m.restore,!m.restore,true);
     })));
     if (results.some(r => r.status === 'rejected')) throw Error('Bazı sekmeler değiştirilemedi. Site izinlerini kontrol et.');
     return;
@@ -196,11 +238,13 @@ async function dispatch(m) {
         if (!streamMode(s) || !Number.isFinite(m.balance)) throw Error('Önce sekme sesini bağla.');
         s.balance = Math.max(-100, Math.min(100, Math.round(m.balance)));
         await engine('set',id,{balance:s.balance});
-        return save(id,s);
+        return remember(t,s);
       }
       case 'mute': return setMute(t,s,Boolean(m.muted));
       case 'connect': return connect(t,s);
-      case 'reset': return reset(id,s,t);
+      case 'reset':
+        await reset(id,s,t);
+        return preferences.remember(t,null);
       case 'focus':
         await chrome.tabs.update(id,{active:true});
         await chrome.windows.update(t.windowId,{focused:true});
@@ -253,18 +297,31 @@ chrome.tabs.onRemoved.addListener(id => {
   }).catch(() => {});
 });
 chrome.tabs.onUpdated.addListener((id,change) => {
-  if (!change.url && !change.mutedInfo && change.status !== 'complete' && !change.audible) return;
-  serial(id,async () => {
+  const ready = change.status === 'complete' || change.audible || change.discarded === false;
+  if (!change.url && !change.mutedInfo && !ready && !change.title) return;
+  return serial(id,async () => {
     const s = (await session.get(key(id)))[key(id)];
-    if (!s) return;
     const t = await chrome.tabs.get(id);
-    if (!isWeb(t) || (s.origin && s.origin !== originOf(t))) return reset(id,s,t,true);
-    if (streamMode(s)) return;
-    if (change.mutedInfo && s.muted && (!t.mutedInfo?.muted || t.mutedInfo?.extensionId !== chrome.runtime.id)) {
-      s.muted = s.group = false;
-      await save(id,s);
+    if (!s) {
+      if (change.url || ready || change.title) await restorePage(t);
+      return;
     }
-    if (s.volume !== 100 && (change.status === 'complete' || change.audible)) {
+    if (!isWeb(t) || (s.origin && s.origin !== originOf(t))) {
+      await reset(id,s,t,true);
+      return restorePage(t);
+    }
+    if (streamMode(s)) return;
+    if (change.url && s.page && s.page.split('.')[0] !== (await preferences.page(t)).split('.')[0]) {
+      await reset(id,s,t,t.discarded || change.status === 'loading');
+      return restorePage(t);
+    }
+    if (change.mutedInfo && s.muted && (!t.mutedInfo?.muted || t.mutedInfo?.extensionId !== chrome.runtime.id)) {
+      const wasGroup = s.group;
+      s.muted = s.group = false;
+      if (wasGroup) await save(id,s);
+      else await remember(t,s);
+    }
+    if (!t.discarded && s.volume !== 100 && ready) {
       try {
         const stats = await media(id,s.volume);
         const empty = !stats.count || (t.audible && !stats.playing);
@@ -320,7 +377,7 @@ function schedule() {
     result.sort((a,b) => visits.get(b.id) - visits.get(a.id) || Number(b.active) - Number(a.active));
     const size = 150;
     for (let i=0; i<result.length || i===0; i+=size) {
-      toMac({type:'tabs',activationEvents:true,entries:result.slice(i,i+size),first:i===0,last:i+size>=result.length,solo});
+      toMac({type:'tabs',activationEvents:true,remembersLevels:true,entries:result.slice(i,i+size),first:i===0,last:i+size>=result.length,solo});
     }
   },45);
 }
@@ -341,6 +398,11 @@ async function isolate(m) {
   await dispatch({op:'group',ids:entries.filter(e=>e.id!==m.id && !e.muted).map(e=>e.id)});
 }
 async function handleMac(m) {
+  if (m.op === 'importLevels') {
+    await preferences.importLevels(m.values);
+    toMac({type:'imported'});
+    return restoreOpen();
+  }
   if (m.op === 'list') return;
   if (m.op === 'solo') return serial('group',()=>isolate(m));
   if (m.op === 'restore') return serial('group',clearGroup);
@@ -397,11 +459,18 @@ chrome.windows.onFocusChanged.addListener(windowId => {
   if (windowId < 0) return;
   return rememberVisit(async () => (await chrome.tabs.query({active:true,windowId}))[0]);
 });
+chrome.tabs.onCreated.addListener(t => {
+  if (isWeb(t)) return serial(t.id,async () => {
+    if (!(await session.get(key(t.id)))[key(t.id)]) await restorePage(t);
+  }).catch(() => {});
+});
 function onReady() {
   chrome.alarms.create('reconnect',{periodInMinutes:1});
   connectMac();
+  return restoreOpen();
 }
 chrome.runtime.onStartup.addListener(onReady);
 chrome.runtime.onInstalled.addListener(onReady);
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='reconnect')connectMac()});
 connectMac();
+restoreOpen().catch(() => {});

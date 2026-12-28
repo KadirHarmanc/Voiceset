@@ -265,73 +265,69 @@ struct Widget:View {
             else {state.onHide()}
         }
     }
-    // Keep the rows behind the closing edge until the window finishes folding.
-    @LocalState private var folding = false
     @LocalState private var disclosureHover = false
-    private var listRows: [Channel] { folding ? state.visible : state.displayed }
-    private var reveal: AnyTransition {
-        reduced ? .identity : .opacity.combined(with:.offset(y:4))
+    // Drive the reveal from the panel's actual height. Reversing the resize
+    // retraces the same path without deferred changes left over from a click.
+    private func reveal(_ index:Int, height:CGFloat) -> CGFloat {
+        guard !reduced, !state.searching, index >= PanelGeometry.compactRows,
+              index < PanelGeometry.maxRows else { return 1 }
+        let portion = min(1,max(0,height / PanelGeometry.rowHeight - CGFloat(index)))
+        return 1 - (1-portion)*(1-portion)
     }
     private var tabList: some View {
         ScrollViewReader { reader in
-            ScrollView(.vertical) {
-                LazyVStack(spacing:0) {
-                    ForEach(listRows) { tab in
-                        Track(state:state,tab:tab)
-                            .id(tab.id)
-                            .transition(reveal)
+            GeometryReader { viewport in
+                let height = viewport.size.height
+                let compactHeight = CGFloat(PanelGeometry.compactRows) * PanelGeometry.rowHeight
+                let closing = !reduced && !state.showingList && height > compactHeight + 0.5
+                let rows = closing ? state.visible : state.displayed
+                ScrollView(.vertical) {
+                    LazyVStack(spacing:0) {
+                        ForEach(rows.enumerated(),id:\.element.id) { index,tab in
+                            let amount = reveal(index,height:height)
+                            Track(state:state,tab:tab)
+                                .id(tab.id)
+                                .opacity(amount)
+                                .offset(y:7*(1-amount))
+                                .allowsHitTesting(!closing || index < PanelGeometry.compactRows)
+                                .accessibilityHidden(closing && index >= PanelGeometry.compactRows)
+                        }
+                    }
+                    .animation(motion,value:rows.map(\.id))
+                    // Reserve the outer margin for the macOS overlay scrollbar.
+                    .padding(.trailing,12)
+                }
+                .padding(.trailing,-12)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDisabled(!state.showingList)
+                .scrollIndicators(state.showingList ? .automatic : .hidden)
+                .onChange(of:state.showingList) { _,large in
+                    if !large, let first=state.visible.first {
+                        reader.scrollTo(first.id,anchor:.top)
                     }
                 }
-                .animation(motion,value:listRows.map(\.id))
-                // Reserve the outer margin for the macOS overlay scrollbar.
-                .padding(.trailing,12)
-            }
-            .padding(.trailing,-12)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDisabled(!state.showingList)
-            .scrollIndicators(state.showingList ? .automatic : .hidden)
-            .onChange(of:state.showingList) { _,large in
-                if !large, let first=state.visible.first {
-                    reader.scrollTo(first.id,anchor:.top)
+                .onChange(of:state.query) { _,_ in
+                    if let first=state.displayed.first {reader.scrollTo(first.id,anchor:.top)}
                 }
-            }
-            .onChange(of:state.query) { _,_ in
-                if let first=state.displayed.first {reader.scrollTo(first.id,anchor:.top)}
             }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
     }
     private func disclose() {
-        folding = state.expanded && !reduced
         state.toggleExpanded()
-        if folding {
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.23) { folding=false }
-        }
     }
     private var disclosure:some View {
-        let count = state.visible.count
         let label = state.expanded ? "Daha az göster" : "Tümünü gör"
         return Button(action:disclose) {
-            HStack(spacing:6) {
-                Text(label).contentTransition(.opacity)
-                if !state.expanded {
-                    Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                        .contentTransition(reduced ? .identity : .numericText())
-                        .transition(.opacity)
-                }
-                Image(systemName:"chevron.down")
-                    .font(.system(size:9,weight:.semibold))
-                    .rotationEffect(.degrees(state.expanded ? 180 : 0))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal,10).frame(height:24)
-            .background(.primary.opacity(disclosureHover ? 0.075 : 0),in:Capsule())
-            .contentShape(Capsule())
+            Text(label)
+                .contentTransition(reduced ? .identity : .opacity)
+                .frame(width:108,height:24)
+                .background(.primary.opacity(disclosureHover ? 0.075 : 0),in:Capsule())
+                .contentShape(Capsule())
         }
         .onHover {disclosureHover=$0}
         .accessibilityLabel(label)
-        .accessibilityValue("\(count) sekme")
-        .animation(motion,value:state.expanded)
+        .animation(reduced ? nil : .easeInOut(duration:0.16),value:state.expanded)
         .animation(reduced ? nil : .easeOut(duration:0.12),value:disclosureHover)
     }
     private var footer:some View {
@@ -353,7 +349,7 @@ struct Widget:View {
                 ZStack {
                     DragStrip(dragging:dragging).help("Paneli sürükle")
                     if state.visible.count > PanelGeometry.compactRows || state.expanded {
-                        disclosure.transition(reveal)
+                        disclosure.transition(reduced ? .identity : .opacity)
                     }
                 }.frame(maxWidth:.infinity)
                 menu.frame(width:24,height:24)

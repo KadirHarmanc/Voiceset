@@ -32,7 +32,7 @@ Uygulama ile yardımcı klasörünü yan yana tut. Uygulama yerel mesajlaşma iz
 
 | İşlem | Nasıl yapılır? |
 | --- | --- |
-| Paneli aç veya gizle | Menü çubuğundaki sürgü simgesine tıkla. Chrome’da başka bir sekmeye geçince panel otomatik gizlenir ve ses ayarların korunur. |
+| Paneli aç veya gizle | Menü çubuğundaki sürgü simgesine tıkla. Panelin dışına tıklayınca veya Chrome’da sekme değiştirince panel kapanır. Ses ayarların korunur. |
 | Tek sekmeyi sustur veya geri aç | Satırın sağındaki hoparlöre ya da hareketli ses dalgasına tıkla. |
 | Bir sekmeyi listenin başında tut | Satıra sağ tıkla ve **Üste sabitle** seç. |
 | Aynı sitedeki iki sekmeyi ayırt et | Numaralı site adının üzerinde bekle. Açılan ipucunda tam başlığı görürsün. |
@@ -42,13 +42,23 @@ Uygulama ile yardımcı klasörünü yan yana tut. Uygulama yerel mesajlaşma iz
 
 Gizli pencereler, Chrome’un özel sayfaları, Chrome Web Mağazası ve korumalı içerikler desteklenmez.
 
+## Yeniden başlatınca
+
+Chrome aynı sayfayı tekrar açınca son ses düzeyini ve o sekme için seçtiğin sessiz modunu geri yükler. Bunun için Mac panelinin açık olması gerekmez. Uyuyan sekmeler yüklenene kadar bekler. Aynı adres birden çok sekmede açıksa eşleşme sekme sırasına göre yapılır. Adres değişirse ayrı bir ayar kullanılır.
+
+**Yalnız dinle** ve toplu susturma geçicidir. Doğrudan ses bağlantısını yeniden başlatmak için **⌥ ⇧ A** kullan. Önceki stereo dengesi bağlanınca uygulanır.
+
+Tek bir ayarı silmek için satıra sağ tıklayıp **Sıfırla** seç. **… → Panel → Tüm sekmeleri sıfırla** kapalı sayfaların kayıtlarını da siler.
+
 ## Gizlilik ve izinler
 
 Chrome yardımcısı, HTTP ve HTTPS sayfalarındaki oynatıcıları ayarlamak için site erişimi ister. Sekme başlıkları, site kökenleri, simgeler ve ses durumu yerel mesajlaşmayla Mac uygulamasına aktarılır. Doğrudan ses bağlantısı yalnızca seçilen sekmenin sesini Chrome içinde işler. Uygulama ses kaydetmez ve mikrofon erişimi istemez.
 
+Ayarlar Chrome profilinde yerel olarak tutulur. En son ayarlanan 512 sayfa için adresin SHA-256 özeti, aynı adresin kopyaları arasındaki sıra ve ses tercihleri saklanır. Kayda açık adres ve sekme başlığı yazılmaz. Panel, açıkken dışarı tıklamayı algılar. Tıklamaları kaydetmez.
+
 ## Güncelleme ve kaldırma
 
-- **Güncellemek için** uygulamadan çık, proje klasöründe `git pull --ff-only` ve `./build.sh` komutlarını çalıştır. Uygulamayı açıp Chrome’daki yardımcıyı yeniden yükle. Yardımcıyı yeniden yüklemek geçerli oturumdaki ayarları sıfırlayabilir.
+- **Güncellemek için** uygulamadan çık, proje klasöründe `git pull --ff-only` ve `./build.sh` komutlarını çalıştır. Önce yeni uygulamayı aç. Sekmeler göründükten sonra Chrome’u tamamen kapatıp aç. 2.6 öncesi sürümden geçerken yalnızca site ve başlık özeti tek bir sekmeyle eşleşen ayarlar aktarılır.
 - **Kaldırmak için** önce **… → Panel → Tüm sekmeleri sıfırla** seçeneğini kullan. Uygulamadan çık, Chrome yardımcısını kaldır ve uygulamayı sil. Yerel mesajlaşma kaydını da silebilirsin. Dosya yolu `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/local.sekmesesleri.desktop.json` şeklindedir.
 
 ## Testler

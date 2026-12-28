@@ -13,6 +13,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: DesktopPanel!
     private var item: NSStatusItem!
     private weak var watchedWindow: NSWindow?
+    private var outsideClick: Any?
     private var detached = false
     private var pendingHide: DispatchWorkItem?
     private var hiding: Bool { pendingHide != nil }
@@ -118,8 +119,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if motion {
                 NSAnimationContext.runAnimationGroup { context in
-                    context.duration = target.height > panel.frame.height ? 0.26 : 0.20
-                    context.timingFunction = CAMediaTimingFunction(controlPoints:0.22,0.82,0.30,1.0)
+                    context.duration = target.height > panel.frame.height ? 0.30 : 0.20
+                    context.timingFunction = CAMediaTimingFunction(controlPoints:0.22,0.78,0.25,1.0)
                     panel.animator().setFrame(target,display:true)
                 }
             } else {
@@ -150,6 +151,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let animate = entering && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animate {panel.alphaValue = 0}
         panel.orderFrontRegardless()
+        if outsideClick == nil {
+            // The nonactivating panel need not have keyboard focus. Listen only
+            // while open. AppKit delivers our own controls and menus locally.
+            outsideClick = NSEvent.addGlobalMonitorForEvents(
+                matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]
+            ) { [weak self] _ in self?.dismissImmediately() }
+        }
         if animate {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.15
@@ -167,8 +175,21 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.send("list")
     }
 
+    private func stopWatchingClicks() {
+        if let monitor = outsideClick { NSEvent.removeMonitor(monitor) }
+        outsideClick = nil
+    }
+
+    private func dismissImmediately() {
+        stopWatchingClicks()
+        pendingHide?.cancel()
+        pendingHide = nil
+        panel.orderOut(nil)
+    }
+
     private func hide() {
         guard panel.isVisible, !hiding else {return}
+        stopWatchingClicks()
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.orderOut(nil)
             return
@@ -189,9 +210,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggle() {
-        if !hiding && panel.isVisible && (panel.level == .floating || panel.isKeyWindow) { hide() }
+        if !hiding && panel.isVisible { hide() }
         else { show() }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool { show(); return true }
-    func applicationWillTerminate(_ notification:Notification){ state.shutdown() }
+    func applicationWillTerminate(_ notification:Notification){ stopWatchingClicks(); state.shutdown() }
 }

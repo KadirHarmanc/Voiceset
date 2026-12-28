@@ -25,7 +25,7 @@ function frame(volume) {
   };
 }
 
-function setup({fetch, createImageBitmap} = {}) {
+function setup({fetch, createImageBitmap, disk={}, configure} = {}) {
   const extension = 'sekmesesleri';
   const getURL = path => 'chrome-extension://' + extension + '/' + path;
   const pages = new Map([1, 2, 3, 4, 5].map(id => [id, {
@@ -35,6 +35,7 @@ function setup({fetch, createImageBitmap} = {}) {
   pages.get(4).incognito = true;
   pages.get(5).url = 'chrome://settings';
   const frames = new Map([[1, frame(.8)], [2, frame(.4)], [3, frame(1)]]);
+  configure?.(pages,frames);
   const data = {}, streams = new Map(), windows = [], focuses = [];
   const flags = {offscreen: false, grant: true, access: true};
   const packets=[];
@@ -59,7 +60,11 @@ function setup({fetch, createImageBitmap} = {}) {
   };
   const chrome = {
     runtime, action: {onClicked: event()}, commands: {onCommand: event()},
-    alarms:{onAlarm:event(),create(){}},storage: {onChanged:event(),session: {
+    alarms:{onAlarm:event(),create(){}},storage: {onChanged:event(),local:{
+      async setAccessLevel(m) { assert.equal(m.accessLevel,'TRUSTED_CONTEXTS'); },
+      async get(key) { return structuredClone({[key]:disk[key]}); },
+      async set(values) { Object.assign(disk,structuredClone(values)); }
+    },session: {
       async get(key) { return structuredClone(key == null ? data : {[key]: data[key]}); },
       async set(values) { Object.assign(data, structuredClone(values)); },
       async remove(key) { delete data[key]; }
@@ -113,7 +118,7 @@ function setup({fetch, createImageBitmap} = {}) {
       async update(id, opts) { if (opts.focused) focuses.push(id); }
     }
   };
-  const context = vm.createContext({chrome, URL, console, setTimeout, clearTimeout,
+  const context = vm.createContext({chrome, URL, crypto:require("node:crypto").webcrypto, TextEncoder, console, setTimeout, clearTimeout,
     fetch, createImageBitmap, btoa,
     importScripts: name => vm.runInContext(read(name), context)
   });
@@ -137,7 +142,7 @@ function setup({fetch, createImageBitmap} = {}) {
     return answer.entries;
   }
   const entry = async id => (await run('list')).find(entry => entry.id === id);
-  return {packets,port,chrome, pages, frames, flags, streams, windows, focuses, send, run, entry};
+  return {disk,packets,port,chrome, pages, frames, flags, streams, windows, focuses, send, run, entry};
 }
 
 test('relative levels in two tabs on the same site, zero and unmute preserve the previous gain', async () => {
@@ -442,4 +447,122 @@ test('missing, corrupt, oversized and stale cached icons fail silently', async (
   assert.equal(responses.length, 0);
   assert.equal(decodes, 2);
   assert.deepEqual(packets, []);
+});
+
+test('new browser session restores page gains with new tab IDs and no private browsing data on disk', async () => {
+  const disk={};
+  const url='https://player.test/watch?v=private-film&state=email#demo';
+  const first=setup({disk,configure(pages){pages.get(1).url=url;pages.get(1).title='Private film';}});
+  await first.run('level',1,{volume:37});
+  await first.run('level',2,{volume:16});
+  await first.run('mute',2,{muted:true});
+  assert.doesNotMatch(JSON.stringify(disk),/player\.test|private|email|watch|demo/i);
+  assert.equal(Object.keys(disk['levels.v1'].pages).length,2);
+  const next=setup({disk,configure(pages,frames) {
+    pages.get(2).url=url;
+    pages.get(1).url='https://player.test/2';
+    pages.get(3).url='https://player.test/watch?v=other';
+    frames.set(1,frame(1));frames.set(2,frame(1));
+  }});
+  await next.chrome.runtime.onStartup.emit();
+  assert.equal((await next.entry(1)).volume,16);
+  assert.equal((await next.entry(2)).volume,37);
+  assert.equal(next.frames.get(2).player.volume,.37);
+  assert.equal((await next.entry(1)).muted,true);
+  assert.equal((await next.entry(2)).muted,false);
+  assert.equal((await next.entry(3)).volume,100);
+  assert.equal(next.pages.get(3).mutedInfo.reason,'user');
+  await next.chrome.runtime.onStartup.emit();
+  assert.equal(next.frames.get(2).player.volume,.37);
+});
+
+test('two copies of the same URL remain independent after startup', async () => {
+  const disk={};
+  const configure=pages=>{pages.get(2).url=pages.get(1).url;};
+  const first=setup({disk,configure});
+  await first.run('level',1,{volume:38});
+  await first.run('level',2,{volume:69});
+  const next=setup({disk,configure});
+  await next.chrome.runtime.onStartup.emit();
+  assert.equal((await next.entry(1)).volume,38);
+  assert.equal((await next.entry(2)).volume,69);
+  await next.run('reset',2);
+  const again=setup({disk,configure});
+  await again.chrome.runtime.onStartup.emit();
+  assert.equal((await again.entry(1)).volume,38);
+  assert.equal((await again.entry(2)).volume,100);
+});
+
+test('group mute and solo are temporary, individual zero and previous gain persist',async()=>{
+  const disk={};const a=setup({disk});
+  await a.run('level',1,{volume:22});
+  await a.run('level',1,{volume:0});
+  await a.run('group',null,{ids:[1,2,3]});
+  const b=setup({disk});await b.chrome.runtime.onStartup.emit();
+  assert.equal((await b.entry(1)).muted,true);
+  assert.equal((await b.entry(1)).volume,22);
+  assert.equal((await b.entry(2)).muted,false);
+  await b.run('mute',1,{muted:false});
+  await b.run('solo',2);
+  const c=setup({disk});await c.chrome.runtime.onStartup.emit();
+  assert.equal((await c.entry(1)).muted,false);
+  assert.equal((await c.entry(1)).volume,22);
+  assert.equal(c.pages.get(3).mutedInfo.reason,'user');
+});
+
+test('discarded tabs wait until loaded, navigation and reset all include closed pages',async()=>{
+  const disk={};const a=setup({disk});
+  await a.run('level',1,{volume:39});
+  await a.run('level',2,{volume:48});
+  const b=setup({disk,configure(pages){pages.get(1).discarded=true;pages.delete(2);}});
+  await b.chrome.runtime.onStartup.emit();
+  assert.equal(b.frames.get(1).player.volume,.8);
+  b.pages.get(1).discarded=false;
+  await b.chrome.tabs.onUpdated.emit(1,{status:'complete'});
+  assert.equal((await b.entry(1)).volume,39);
+  b.pages.get(1).url='https://player.test/2';
+  await b.chrome.tabs.onUpdated.emit(1,{url:b.pages.get(1).url});
+  assert.equal((await b.entry(1)).volume,48);
+  b.pages.get(1).url='https://player.test/10';
+  await b.chrome.tabs.onUpdated.emit(1,{url:b.pages.get(1).url});
+  assert.equal((await b.entry(1)).volume,100);
+  assert.equal(b.frames.get(1).player.volume,.8);
+  await b.run('resetAll');
+  const c=setup({disk});await c.chrome.runtime.onStartup.emit();
+  assert.equal((await c.entry(1)).volume,100);
+  assert.equal((await c.entry(2)).volume,100);
+});
+
+test('balance returns after explicit reconnect only and startup does not undo Chrome mutes',async()=>{
+  const disk={};const a=setup({disk});
+  await a.run('connect',1);
+  await a.run('level',1,{volume:55});
+  await a.run('balance',1,{balance:-35});
+  await a.run('level',2,{volume:18});
+  const b=setup({disk,configure(pages){pages.get(2).mutedInfo={muted:true,reason:'user'};}});
+  await b.chrome.runtime.onStartup.emit();
+  assert.equal(b.streams.size,0);
+  assert.equal(b.flags.offscreen,false);
+  assert.equal((await b.entry(1)).volume,55);
+  assert.equal(b.pages.get(2).mutedInfo.reason,'user');
+  await b.run('connect',1);
+  assert.equal(b.streams.get(1).balance,-35);
+});
+
+test('pre-2.6 handoff imports once, waits for titles and never overwrites a newer adjustment', async () => {
+  const disk={};const a=setup({disk});
+  const oldKey=require('node:crypto').createHash('sha256').update('https://player.test\0Lecture').digest('hex');
+  const values={[oldKey]:{volume:26,balance:0,muted:false}};
+  await a.run('importLevels',null,{values});
+  assert.equal((await a.entry(1)).volume,100);
+  a.pages.get(1).title='Lecture';
+  await a.chrome.tabs.onUpdated.emit(1,{title:'Lecture'});
+  assert.equal((await a.entry(1)).volume,26);
+  assert.ok(a.packets.some(p=>p.type==='imported'));
+  await a.run('level',1,{volume:51});
+  const b=setup({disk});await b.run('importLevels',null,{values});
+  assert.equal((await b.entry(1)).volume,51);
+  await b.run('resetAll');
+  await b.run('importLevels',null,{values});
+  assert.equal(Object.keys(disk['levels.v1'].legacy).length,0);
 });
