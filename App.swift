@@ -14,7 +14,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private weak var watchedWindow: NSWindow?
     private var detached = false
-    private var hiding = false
+    private var pendingHide: DispatchWorkItem?
+    private var hiding: Bool { pendingHide != nil }
     private static var strongDelegate: Application?
 
     static func main() {
@@ -45,6 +46,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel = DesktopPanel(contentRect:NSRect(x:0,y:0,width:PanelGeometry.width,height:state.height),
             styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.title = "Sekme sesleri"
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -143,7 +145,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.reopen()
         place()
         let entering = !panel.isVisible || hiding
-        hiding = false
+        pendingHide?.cancel()
+        pendingHide = nil
         let animate = entering && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animate {panel.alphaValue = 0}
         panel.orderFrontRegardless()
@@ -156,8 +159,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else { panel.alphaValue = 1 }
         // AppKit may finish laying out the status item after the first app frame.
         DispatchQueue.main.asyncAfter(deadline:.now()+0.2) { [weak self] in
-            guard let self, self.panel.isVisible, !self.detached else { return }
-            self.place()
+            guard let self, self.panel.isVisible, !self.hiding else { return }
+            if self.panel.alphaValue < 1 { self.panel.alphaValue = 1 }
+            if !self.detached { self.place() }
         }
         state.updateOutput()
         state.send("list")
@@ -169,17 +173,19 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.orderOut(nil)
             return
         }
-        hiding = true
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.10
-            panel.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            DispatchQueue.main.async {
-                guard let self, self.hiding else {return}
-                self.panel.orderOut(nil)
-                self.hiding = false
-            }
+        // A transparent offscreen panel can stop receiving animation callbacks.
+        // Order it out on a deadline and cancel that action if reopened mid-fade.
+        let duration = 0.10
+        let close = DispatchWorkItem { [weak self] in
+            self?.panel.orderOut(nil)
+            self?.pendingHide = nil
         }
+        pendingHide = close
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            panel.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+duration,execute:close)
     }
 
     @objc func toggle() {
