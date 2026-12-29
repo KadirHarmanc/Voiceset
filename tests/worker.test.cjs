@@ -273,6 +273,36 @@ test('an audible tab with only a silent video suggests connecting the output', a
   assert.equal((await entry(1)).empty, false);
 });
 
+test('Meet shortcut routes the existing 3% level to direct audio and keeps other tabs independent', async () => {
+  const {run, entry, chrome, pages, frames, streams} = setup({
+    configure(pages, frames) {
+      pages.get(1).url = 'https://meet.google.com/example-room';
+      pages.get(1).active = true;
+      // The local preview is silent while the tab plays the remote call.
+      frames.get(1).player.muted = true;
+    }
+  });
+  await run('level', 2, {volume: 25});
+  await run('level', 1, {volume: 3});
+  assert.equal((await entry(1)).empty, true);
+  assert.equal(streams.size, 0);
+
+  await chrome.commands.onCommand.emit('connect-audio', pages.get(1));
+  const call = await entry(1);
+  assert.equal(call.mode, 'stream');
+  assert.equal(call.empty, false);
+  assert.equal(call.volume, 3);
+  assert.deepEqual(streams.get(1), {volume: 3, muted: false});
+  assert.equal(frames.get(1).player.volume, .8);
+  assert.equal(frames.get(1).player.muted, true);
+
+  await run('level', 1, {volume: 15});
+  assert.equal(streams.get(1).volume, 15);
+  assert.equal(streams.size, 1);
+  assert.equal((await entry(2)).volume, 25);
+  assert.equal(frames.get(2).player.volume, .1);
+});
+
 test('solo, switching tracks and restoring never release unrelated manual mutes', async () => {
   const {run,pages} = setup();
   await run('solo',1);

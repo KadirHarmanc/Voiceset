@@ -11,6 +11,18 @@ Mac uygulamalarının ve Chrome sekmelerinin sesini menü çubuğundan ayrı ayr
 - **Ders izlerken müziği kıs.** YouTube sürgüsünü %75’e, Spotify’ı %20’ye getir. Kesin bir değer için site adına tıkla, sayıyı yaz ve Enter’a bas. Açık sekmen değişmez.
 - **Toplantıya odaklan.** Meet satırının sesi açıksa sağ tıkla ve **Yalnız dinle** seç. Görüşme bitince aynı menüden **Diğer sesleri geri aç** seçeneğine bas. Önceden susturduğun sekmeler sessiz kalır.
 
+## Google Meet
+
+Sürgüyü kıstığın hâlde konuşmalar aynı yükseklikte geliyorsa Meet sekmesinin ses çıkışını doğrudan bağla.
+
+1. Chrome’da görüşmenin açık olduğu sekmeye geç ve **⌥ ⇧ A** (Option + Shift + A) tuşlarına bas.
+2. Açılan panelde **Meet** sürgüsünü ayarla. Daha önce seçtiğin yüzde bağlantı başlarken uygulanır. Diğer sekmelerin sesi ve mikrofonun değişmez.
+3. Bağlantıyı kontrol etmek için Meet satırına sağ tıkla. **Ses bağlantısını kes** seçeneği görünüyorsa bağlantı etkin. Bu seçeneğe basarsan bağlantı kesilir ve o sekmenin ses ayarı sıfırlanır.
+
+Chrome bir paylaşım simgesi gösterebilir. Voiceset yalnızca o sekmenin sesini yerel olarak işler. Chrome’u yeniden başlattığında veya görüşmeyi yeni bir sekmede açtığında **⌥ ⇧ A** tuşlarına tekrar bas.
+
+Kısayol çalışmıyorsa `chrome://extensions/shortcuts` sayfasında **Sekme sesleri** altında **Aktif sekmenin ses çıkışını doğrudan mikserden geçir** komutunu kontrol et. **⌥ ⇧ V** yalnızca paneli açar.
+
 ## Yapay zekâ ile kurulum
 
 Mac’inde uygulama kurabilen bir asistana aşağıdaki metni kopyalayabilirsin.

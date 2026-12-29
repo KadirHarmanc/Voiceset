@@ -29,7 +29,9 @@ function harness() {
     currentTime = 3;
     destination = {};
     constructor() { contexts.push(this); }
-    createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+    createMediaStreamSource() {
+      return {connect: node => { this.gainAtConnection = node.gain.value; }, disconnect() {}};
+    }
     createGain() {
       this.parameter = {
         cancelAndHoldAtTime() {},
@@ -51,6 +53,16 @@ function harness() {
   }
   return {send, streams, contexts, events, devices};
 }
+
+test('direct audio starts at the chosen low level before the first sample can play', async () => {
+  const {send, contexts} = harness();
+  assert.equal((await send('start', 1, {volume: 3, muted: false})).ok, true);
+  const [context] = contexts;
+  assert.equal(context.gainAtConnection, 0.03);
+  await send('set', 1, {volume: 12});
+  assert.equal(context.parameter.value, 0.12);
+  await send('stop', 1);
+});
 
 test('independent tab audio, duplicate start, smooth gain, native track end', async () => {
   const {send, streams, contexts, events} = harness();
