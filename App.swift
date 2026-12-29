@@ -40,7 +40,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let image = NSImage(systemSymbolName:"slider.horizontal.3",accessibilityDescription:"Sekme sesleri")
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "Sekme seslerini göster veya gizle"
+            button.toolTip = "Uygulama ve sekme seslerini göster veya gizle"
             button.sendAction(on: .leftMouseDown)
             button.action = #selector(toggle)
             button.target = self

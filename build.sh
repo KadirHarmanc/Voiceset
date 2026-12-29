@@ -20,7 +20,7 @@ mkdir -p "$bin" "$app/Contents/Resources" "$out/Modules"
 cp Info.plist "$app/Contents/"
 flags=(-parse-as-library -swift-version 5 -module-cache-path "$out/Modules" -target arm64-apple-macosx26.0)
 swiftc "${flags[@]}" Identity.swift Host.swift -o "$bin/TabBridge"
-swiftc "${flags[@]}" Identity.swift PanelGeometry.swift Mixer.swift OutputVolume.swift Link.swift Widget.swift App.swift -o "$bin/SekmeSesleri"
+swiftc "${flags[@]}" Identity.swift PanelGeometry.swift Mixer.swift AppAudio.swift AppDiscovery.swift PlayerVolume.swift AppGain.swift OutputVolume.swift Link.swift Widget.swift App.swift -o "$bin/SekmeSesleri"
 codesign --force -s - --identifier local.sekmesesleri.helper "$bin/TabBridge"
 codesign --force -s - "$app"
 codesign --verify --deep --strict "$app"

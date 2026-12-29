@@ -39,7 +39,16 @@ final class Mixer: ObservableObject {
     @Published var connected = false
     @Published private(set) var icons = [Int:NSImage]()
     @Published var warning = ""
-    @Published var selected: Int? = nil
+    @Published var selected: MixerRow.ID?
+    @Published private(set) var apps: [AppChannel] = []
+    private(set) var appIcons: [String:NSImage] = [:]
+    private let appAudio: AppAudio
+    private(set) var scanning = false
+    private(set) var busyApps = Set<String>()
+    private var queuedLevels: [String:Int] = [:]
+    private var lastLevels: [String:Int] = [:]
+
+    init(appAudio:AppAudio = AppAudio()) { self.appAudio = appAudio }
     @Published var solo = 0
     @Published var all = true
     @Published var searching = false
@@ -74,7 +83,7 @@ final class Mixer: ObservableObject {
 
     // The bridge orders complete snapshots by last use across all windows.
     // Background playback and local level changes must never change this order.
-    var visible: [Channel] {
+    private var visibleTabs: [Channel] {
         let q = query.trimmingCharacters(in:.whitespacesAndNewlines)
         if !q.isEmpty {
             return tabs.filter { t in
@@ -82,13 +91,36 @@ final class Mixer: ObservableObject {
             }
         }
         let list = all ? tabs : tabs.filter {
-            $0.audible || $0.changed || $0.muted || favorites.contains($0.id) || $0.id == selected
+            $0.audible || $0.changed || $0.muted || favorites.contains($0.id) || selected == .tab($0.id)
         }
         guard !favorites.isEmpty else { return list }
         return list.filter { favorites.contains($0.id) } + list.filter { !favorites.contains($0.id) }
     }
+    var visible: [MixerRow] {
+        let q = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let native = apps.filter { row in
+            if connected && !tabs.isEmpty && row.id == "com.google.Chrome" && row.volume == nil { return false }
+            return q.isEmpty ? (all || row.app.running || row.volume != nil) :
+                row.app.name.localizedCaseInsensitiveContains(q)
+        }
+        let web = visibleTabs
+        if native.isEmpty { return web.map(MixerRow.tab) }
+        let pinned = web.filter { favorites.contains($0.id) }
+        let regular = web.filter { !favorites.contains($0.id) }
+        // Leave room for the most recent tab when several players are open.
+        let active = native.filter { $0.app.running }.map(MixerRow.application)
+        let idle = native.filter { !$0.app.running }.map(MixerRow.application)
+        var result = pinned.map(MixerRow.tab)
+        let slots = max(0, PanelGeometry.compactRows - result.count - (regular.isEmpty ? 0 : 1))
+        result += active.prefix(slots)
+        if let first = regular.first { result.append(.tab(first)) }
+        result += active.dropFirst(slots)
+        result += idle
+        result += regular.dropFirst().map(MixerRow.tab)
+        return result
+    }
     var showingList: Bool { expanded || searching }
-    var displayed: [Channel] {
+    var displayed: [MixerRow] {
         let rows = visible
         return showingList ? rows : Array(rows.prefix(PanelGeometry.compactRows))
     }
@@ -122,7 +154,9 @@ final class Mixer: ObservableObject {
         let name = names[site] ?? stem.prefix(1).uppercased() + stem.dropFirst()
         // Tab labels follow their Chrome positions, never their changing recency rank.
         let siblings = tabs.filter { $0.site == site }
-        guard siblings.count > 1 else { return name }
+        guard siblings.count > 1 else {
+            return apps.contains { $0.app.name.caseInsensitiveCompare(name) == .orderedSame } ? name+" · Web" : name
+        }
         let number = 1 + siblings.filter { ($0.win,$0.index) < (row.win,row.index) }.count
         return "\(name.prefix(9)) · \(number)"
     }
@@ -141,7 +175,8 @@ final class Mixer: ObservableObject {
             if live { self.send("list") }
             else {
                 self.previousActive=nil; self.requestedTab=nil
-                self.tabs=[]; self.staged=[]; self.icons=[:]; self.reopen(); self.solo=0
+                self.tabs=[]; self.staged=[]; self.icons=[:]; self.solo=0
+                if self.apps.isEmpty { self.reopen() } else { self.checkRows() }
             }
         })
     }
@@ -163,10 +198,128 @@ final class Mixer: ObservableObject {
         panelVisible = visible
         timer?.invalidate()
         timer = nil
-        guard visible && systemShown else { return }
-        updateOutput()
-        timer = Timer.scheduledTimer(withTimeInterval:1.0,repeats:true) { [weak self] _ in self?.updateOutput() }
+        appAudio.setVisible(visible)
+        guard visible else {
+            // A pass-through route is torn down on close, so its slider must
+            // not accept input before a new connection has been requested.
+            for i in apps.indices where !apps[i].usesPlayer && apps[i].volume == 100 {
+                apps[i].control = .connect
+            }
+            return
+        }
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval:1.0,repeats:true) { [weak self] _ in self?.refresh() }
+        timer?.tolerance = 0.15
     }
+
+    private func checkRows() {
+        if !searching && visible.count <= PanelGeometry.compactRows && expanded { expanded=false }
+        if let selected, !displayed.contains(where:{$0.id == selected}) { self.selected=nil }
+    }
+
+    private func refresh() {
+        if systemShown { updateOutput() }
+        guard !scanning else { return }
+        scanning = true
+        appAudio.scan { [weak self] rows in
+            guard let self else { return }
+            self.scanning=false
+            guard self.panelVisible else { return }
+            var updated = rows
+            for i in updated.indices {
+                let row = updated[i]
+                if self.busyApps.contains(row.id), let old = self.apps.first(where:{$0.id == row.id}) {
+                    updated[i].control = old.control
+                }
+                if self.appIcons[row.id] == nil {
+                    let icon = NSWorkspace.shared.icon(forFile:row.app.url.path)
+                    icon.size = NSSize(width:20,height:20)
+                    self.appIcons[row.id] = icon
+                }
+            }
+            if self.apps != updated {
+                let ids = Set(rows.map(\.id))
+                self.appIcons = self.appIcons.filter { ids.contains($0.key) }
+                self.apps = updated
+                self.checkRows()
+            }
+        }
+    }
+
+    func connectApp(_ row:AppChannel) {
+        guard row.volume == nil, let i=apps.firstIndex(where:{$0.id==row.id}),
+              busyApps.insert(row.id).inserted else { return }
+        apps[i].control = .pending
+        appAudio.connect(row.app) { [weak self] result in
+            guard let self else { return }
+            self.busyApps.remove(row.id)
+            guard let index=self.apps.firstIndex(where:{$0.id==row.id}) else {
+                self.appAudio.release(row.id)
+                return
+            }
+            self.apps[index].control = result
+            switch result {
+            case .denied, .connect:
+                self.warn("Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon bölümünde \(row.app.name) iznini aç.")
+            case .unavailable:
+                self.warn(row.usesPlayer ? "Oynatıcı yanıt vermedi. Bir medya dosyası açıp tekrar dene." :
+                          "Ses bağlanamadı. Sistem sesi iznini ve seçili stereo çıkışı kontrol et.")
+            default: break
+            }
+        }
+    }
+
+    func disconnectApp(_ row:AppChannel) {
+        guard !row.usesPlayer, let i=apps.firstIndex(where:{$0.id==row.id}) else { return }
+        queuedLevels[row.id] = nil
+        apps[i].control = .connect
+        if selected == .application(row.id) { selected=nil }
+        appAudio.release(row.id)
+    }
+
+    func muteApp(_ row:AppChannel) {
+        guard let value = apps.first(where:{$0.id==row.id})?.volume else { return }
+        levelApp(row, value > 0 ? 0 : (lastLevels[row.id] ?? 35))
+    }
+
+    // Drag optimistically. Retain only the latest trailing value while waiting
+    // for the player, and never overwrite a later edit with a stale readback.
+    func levelApp(_ row:AppChannel, _ requested:Int) {
+        guard let i=apps.firstIndex(where:{$0.id==row.id}), let old=apps[i].volume else { return }
+        let level = max(0,min(100,requested))
+        guard level != old else { return }
+        if old > 0 { lastLevels[row.id] = old }
+        apps[i].control = .ready(level)
+        if busyApps.insert(row.id).inserted {
+            applyLevel(apps[i].app, level)
+        } else {
+            queuedLevels[row.id] = level
+        }
+    }
+
+    private func applyLevel(_ app:DiscoveredApp, _ level:Int) {
+        appAudio.write(app,level:level) { [weak self] result in
+            guard let self else { return }
+            let next=self.queuedLevels.removeValue(forKey:app.id)
+            guard let i=self.apps.firstIndex(where:{$0.id==app.id}), self.apps[i].volume != nil else {
+                self.busyApps.remove(app.id)
+                return
+            }
+            if let next, case .ready = result {
+                self.applyLevel(app,next)
+                return
+            }
+            self.busyApps.remove(app.id)
+            self.apps[i].control = result
+            if self.apps[i].volume == nil {
+                self.selected=nil
+                self.warn("\(app.name) ses bağlantısı kesildi. Yeniden bağlayabilirsin.")
+            } else if let actual=self.apps[i].volume, abs(actual-level)>1 {
+                self.warn("\(app.name) ses düzeyini değiştirmedi.")
+            }
+        }
+    }
+
     private func updateOutput() {
         let s = audio.snapshot()
         if device != s.name { device=s.name }
@@ -267,7 +420,7 @@ final class Mixer: ObservableObject {
             legacyWorker = m.remembersLevels != true
             if legacyWorker { saveForUpgrade(staged) }
             let ids = Set(staged.map(\.id))
-            if let selected, !ids.contains(selected) { self.selected=nil }
+            if case .tab(let id) = selected, !ids.contains(id) { self.selected=nil }
             favorites.formIntersection(ids)
             var values = staged
             for i in values.indices {
@@ -283,12 +436,7 @@ final class Mixer: ObservableObject {
                     icons[old.id]=nil
                 }
                 tabs = values
-                if !searching && visible.count <= PanelGeometry.compactRows && expanded {
-                    expanded=false
-                }
-                if let selected, !displayed.contains(where:{$0.id == selected}) {
-                    self.selected=nil
-                }
+                checkRows()
             }
             if solo != (m.solo ?? 0) {solo=m.solo ?? 0}
         default:break
@@ -359,6 +507,7 @@ final class Mixer: ObservableObject {
     func shutdown() {
         setPanelVisible(false)
         flush()
+        appAudio.shutdown()
         link.stop()
     }
 }

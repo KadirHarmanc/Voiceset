@@ -1,6 +1,6 @@
 # Voiceset
 
-Chrome’da her sekmenin sesini Mac’in menü çubuğundan ayrı ayrı ayarla. Panel son kullandığın üç web sekmesiyle açılır. **Tümünü gör** listeyi genişletir, büyüteç tüm sekmelerde arar.
+Mac uygulamalarının ve Chrome sekmelerinin sesini menü çubuğundan ayrı ayrı ayarla. Küçük panelde üç satır görünür. **Tümünü gör** listeyi genişletir. Büyüteç hem uygulamalarda hem sekmelerde arar.
 
 <img src="docs/preview.png" width="490" alt="YouTube, Spotify ve Meet için üç ayrı ses sürgüsü ve altta Tümünü gör düğmesi">
 
@@ -38,7 +38,7 @@ sağ üstte yalnızca menü çubuğu simgesi görünsün.
 
 ## Kurulum
 
-Apple işlemcili bir Mac, macOS 26 veya üstü, macOS 26 SDK’sını içeren Xcode ve Chrome 116 veya üstü gerekir. Terminal’de şu komutları çalıştır.
+Apple işlemcili bir Mac, macOS 26 veya üstü, macOS 26 veya üstü bir SDK içeren Xcode gerekir. Chrome sekmeleri için Chrome 116 veya üstünü kullan. Mac uygulamalarını tek başına denetlemek için Chrome’u açman gerekmez. Terminal’de şu komutları çalıştır.
 
 ```sh
 git clone https://github.com/KadirHarmanc/Voiceset.git
@@ -58,6 +58,16 @@ Uygulama ile yardımcı klasörünü yan yana tut. Uygulama yerel mesajlaşma iz
 **Otomatik başlatma isteğe bağlıdır.** Normal kurulum oturum açma öğelerini değiştirmez. Uygulama başladığında menü çubuğunda yalnızca sürgü simgesi görünür. Paneli simgeye tıklayarak veya Chrome’da **⌥ ⇧ V** ile açabilirsin.
 
 Otomatik başlatmak için **Sistem Ayarları → Genel → Oturum Açma Öğeleri ve Genişletmeler** bölümünde **Oturum Açıldığında Aç** listesindeki **+** düğmesiyle kurulu `SekmeSesleri.app` dosyasını ekle. Kaynaktan derlediysen dosya `build/SekmeSesleri.app` konumundadır. Otomatik başlatmayı kapatmak için aynı listeden uygulamayı seçip **−** düğmesine bas.
+
+## Mac uygulamaları
+
+Panel açıkken ses çıkışı kullanan Mac uygulamalarını tarar. Spotify, Müzik, TV, QuickTime Player ve VLC açık oldukları sürece duraklatıldıklarında da görünür. Chrome yardımcısı sekmeleri getirdiğinde aynı ses için ikinci bir Chrome satırı gösterilmez. Tarayıcıdaki Spotify ile Mac uygulaması ayrı satırlardır.
+
+- **İlk bağlantı** için uygulama satırında **Bağla** seçeneğine bas. Listeyi açmak tek başına izin istemez. macOS izin penceresine geçince panel kapanırsa menü çubuğundan yeniden aç.
+- **Oynatıcılar** için macOS’un Otomasyon izniyle uygulamanın kendi ses ayarı kullanılır. QuickTime’da öndeki film denetlenir. Gerekirse **Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon** bölümünü kontrol et.
+- **Diğer uygulamalar** ses çalarken bağlanabilir. macOS sistem sesine erişim isteyebilir. Yalnızca seçilen uygulamanın çıkışı o anki stereo aygıtta işlenir. Ses diske kaydedilmez, mikrofona erişilmez. Sanal aygıtlar, çok kanallı veya farklı çıkışa yönlendirilmiş akışlar desteklenmez.
+- **Ses ayarı** için sürgüyü kullan veya isme tıklayıp yüzde gir. Sağdaki simgeyle sesi kapatıp açabilirsin. Sekmeleri topluca susturmak Mac uygulamalarını etkilemez.
+- **Doğrudan bağlantı** panel gizlense de kısık veya sessiz düzeyde sürer. Sağ tıkla ve **Ses bağlantısını kes** seç. %100’de paneli kapatmak, oynatıcı sürecinin durması veya çıkış aygıtının değişmesi de bu bağlantıyı sonlandırabilir. Yeniden bağlamak için **Bağla** seçeneğini kullan. Bu geçici ayar Mac yeniden başlatıldığında otomatik uygulanmaz.
 
 ## Kontroller
 
@@ -85,7 +95,7 @@ Tek bir ayarı silmek için satıra sağ tıklayıp **Sıfırla** seç. **… �
 
 Chrome yardımcısı, HTTP ve HTTPS sayfalarındaki oynatıcıları ayarlamak için site erişimi ister. Sekme başlıkları, site kökenleri, simgeler ve ses durumu yerel mesajlaşmayla Mac uygulamasına aktarılır. Doğrudan ses bağlantısı yalnızca seçilen sekmenin sesini Chrome içinde işler. Uygulama ses kaydetmez ve mikrofon erişimi istemez.
 
-Ayarlar Chrome profilinde yerel olarak tutulur. En son ayarlanan 512 sayfa için adresin SHA-256 özeti, aynı adresin kopyaları arasındaki sıra ve ses tercihleri saklanır. Kayda açık adres ve sekme başlığı yazılmaz. Panel, açıkken dışarı tıklamayı algılar. Tıklamaları kaydetmez.
+Sekme ayarları Chrome profilinde yerel olarak tutulur. En son ayarlanan 512 sayfa için adresin SHA-256 özeti, aynı adresin kopyaları arasındaki sıra ve ses tercihleri saklanır. Kayda açık adres ve sekme başlığı yazılmaz. Panel, açıkken dışarı tıklamayı algılar. Tıklamaları kaydetmez.
 
 ## Güncelleme ve kaldırma
 
@@ -94,4 +104,4 @@ Ayarlar Chrome profilinde yerel olarak tutulur. En son ayarlanan 512 sayfa için
 
 ## Testler
 
-Node.js 22 veya üstü kuruluysa proje klasöründe `./test.sh` çalıştır. Swift testleri paneli ve sekme durumunu, JavaScript testleri Chrome API’lerini taklit ederek ses denetimini ve sekme geçişlerini kontrol eder. Derleme çıktıları `build/` altında kalır.
+Node.js 22 veya üstü kuruluysa proje klasöründe `./test.sh` çalıştır. Swift testleri uygulama keşfini, izin durumlarını, oynatıcı komutlarını, yapay stereo örneklerin ses düzeyini ve paneli denetler. Test sırasında gerçek bir oynatıcıya komut gönderilmez. JavaScript testleri Chrome API’lerini taklit ederek ses denetimini ve sekme geçişlerini kontrol eder. Derleme çıktıları `build/` altında kalır.

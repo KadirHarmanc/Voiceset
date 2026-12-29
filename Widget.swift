@@ -52,22 +52,29 @@ private struct SoundIcon: View {
 
 private struct Track: View {
     @ObservedObject var state: Mixer
-    let tab: Channel?
+    let row: MixerRow
+    private var tab: Channel? { if case let .tab(value) = row { return value }; return nil }
+    private var app: AppChannel? { if case let .application(value) = row { return value }; return nil }
     @LocalState private var input = ""
     @LocalState private var balance = false
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var id: Int { tab?.id ?? -1 }
-    private var label: String { tab.map(state.name(for:)) ?? "Mac" }
-    private var muted: Bool { tab?.muted ?? state.macMute }
-    private var value: Int { muted ? 0 : (tab?.volume ?? state.macVolume) }
+    private var id: MixerRow.ID { row.id }
+    private var image: NSImage? {
+        if let tab { return state.icons[tab.id] }
+        if let app { return state.appIcons[app.id] }
+        return nil
+    }
+    private var label: String { app?.app.name ?? tab.map(state.name(for:)) ?? "Mac" }
+    private var muted: Bool { app.map { $0.volume == 0 } ?? tab?.muted ?? state.macMute }
+    private var value: Int { muted ? 0 : (app?.volume ?? tab?.volume ?? state.macVolume) }
     private var editing: Bool { state.selected == id }
-    private var saved: Bool { state.favorites.contains(id) }
+    private var saved: Bool { tab.map { state.favorites.contains($0.id) } ?? false }
     private func set(_ level:Int) {
-        if let tab {state.level(tab,level)} else {state.changeOutput(level)}
+        if let app {state.levelApp(app,level)} else if let tab {state.level(tab,level)} else {state.changeOutput(level)}
     }
     private func mute() {
-        if let tab {state.send("mute",tab,["muted":!tab.muted])} else {state.muteOutput()}
+        if let app {state.muteApp(app)} else if let tab {state.send("mute",tab,["muted":!tab.muted])} else {state.muteOutput()}
     }
     private func begin(_ stereo: Bool = false) {
         input = String(value)
@@ -96,10 +103,15 @@ private struct Track: View {
         default: return "globe"
         }
     }
+    private var titleWidth: CGFloat {
+        guard let app else { return 109 }
+        if app.volume == nil { return 144 }
+        return label.count > 11 ? 128 : 109
+    }
     private var title: some View {
         HStack(spacing:9) {
             ZStack {
-                if let image = state.icons[id] {
+                if let image {
                     Image(nsImage:image).resizable().interpolation(.high).scaledToFit()
                 } else {
                     Image(systemName:symbol).font(.system(size:13,weight:.medium)).foregroundStyle(.secondary)
@@ -115,7 +127,7 @@ private struct Track: View {
                     Text(label).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.9)
                 }
             }.foregroundStyle(.primary.opacity(muted ? 0.70 : 1))
-        }.frame(width:109,height:PanelGeometry.rowHeight,alignment:.leading)
+        }.frame(width:titleWidth,height:PanelGeometry.rowHeight,alignment:.leading)
             .contentShape(Rectangle())
     }
 
@@ -126,7 +138,7 @@ private struct Track: View {
         }),in:0...100,onEditingChanged:{ active in adjusting=active })
             .controlSize(.small)
             .tint(scheme == .dark ? .white : .accentColor)
-            .disabled(tab == nil && !state.canSet)
+            .disabled(id == .output && !state.canSet)
             .accessibilityLabel(label+" ses düzeyi")
             .accessibilityValue("%\(value)")
             .frame(height:PanelGeometry.rowHeight)
@@ -137,7 +149,7 @@ private struct Track: View {
     private var muteButton: some View {
         Button(action:mute) {
             ZStack(alignment:.trailing) {
-                SoundIcon(playing:tab?.audible ?? false,muted:muted,level:value)
+                SoundIcon(playing:app?.app.running ?? tab?.audible ?? false,muted:muted,level:value)
                     .opacity(showLevel ? 0 : 1)
                 if showLevel {
                     Text("%\(value)")
@@ -152,7 +164,7 @@ private struct Track: View {
             .contentShape(Rectangle())
             .animation(reduced ? nil : .easeInOut(duration:0.11),value:showLevel)
         }
-        .disabled(tab == nil && !state.canMute)
+        .disabled(id == .output && !state.canMute)
         .help(muted ? "Sesi aç" : "Sustur")
         .accessibilityLabel(label+(muted ? " sesini aç":" sesini kapat"))
     }
@@ -166,9 +178,21 @@ private struct Track: View {
                     .accessibilityLabel(label+(editing ? " düzenlemeyi kapat" : " ses yüzdesini düzenle"))
                     .help(tab.title+"\nPencere \(tab.win) · Sekme \(tab.index)")
                     .onChange(of:tab.origin, initial:true) {_,_ in state.loadIcon(tab)}
+            } else if let app {
+                if app.volume == nil {
+                    title.help(label + " · Mac uygulaması")
+                } else {
+                    Button {
+                        if editing { state.selected=nil } else { begin() }
+                    } label: { title }
+                    .help(label + " · Mac uygulaması")
+                    .accessibilityLabel(label+" uygulaması")
+                }
             } else { title.help(state.device) }
-            if editing, let tab {
-                editor(tab).padding(.leading,8)
+            if let app, app.volume == nil {
+                connection(app)
+            } else if editing {
+                editor.padding(.leading,8)
                     .transition(reduced ? .identity : .opacity.combined(with:.scale(scale:0.95)))
             } else {
                 slider.padding(.leading,8)
@@ -182,8 +206,8 @@ private struct Track: View {
         .contextMenu {
             if let tab {
                 Button("Yüzde gir…") {begin()}
-                Button(state.solo == id ? "Diğer sesleri geri aç" : "Yalnız dinle") {state.send("solo",tab)}
-                    .disabled(tab.muted && !tab.group && state.solo != id)
+                Button(state.solo == tab.id ? "Diğer sesleri geri aç" : "Yalnız dinle") {state.send("solo",tab)}
+                    .disabled(tab.muted && !tab.group && state.solo != tab.id)
                 Button(saved ? "Sabitlemeyi kaldır":"Üste sabitle") {state.toggleFavorite(tab)}
                 Divider()
                 if tab.mode == "stream" {
@@ -193,12 +217,39 @@ private struct Track: View {
                     Button("Ses çıkışını bağla"){state.send("connect",tab)}
                 }
                 Button("Sıfırla"){state.send("reset",tab)}
+            } else if let app, app.volume != nil {
+                Button("Yüzde gir…") {begin()}
+                if !app.usesPlayer {
+                    Button("Ses bağlantısını kes") {state.disconnectApp(app)}
+                }
             }
         }
     }
 
-    @ViewBuilder private func editor(_ tab:Channel) -> some View {
-        if balance && tab.mode == "stream" {
+    private func connection(_ app:AppChannel) -> some View {
+        let waiting = app.control == .pending
+        let caption = waiting ? "Bağlanıyor…" : app.control == .denied ? "İzni kontrol et" :
+            app.control == .unavailable ? "Tekrar dene" : "Bağla"
+        return HStack(spacing:0) {
+            Spacer()
+            Button { state.connectApp(app) } label: {
+                Text(caption).font(.system(size:11.5,weight:.medium))
+                    .padding(.horizontal,10).frame(height:21)
+                    .background(.primary.opacity(0.07),in:Capsule())
+            }
+            .disabled(waiting)
+            .help(app.usesPlayer ? "Oynatıcının sesini ayarlamak için Otomasyon izni iste" :
+                   "Yalnızca bu uygulamanın sesini işle. macOS sistem sesi izni isteyebilir.")
+            .accessibilityLabel(label+" · "+caption)
+            Image(systemName:app.app.running ? "waveform" : "pause.fill")
+                .font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)
+                .frame(width:22,height:PanelGeometry.rowHeight).padding(.leading,12)
+                .accessibilityLabel(app.app.running ? "Ses çıkışı etkin" : "Beklemede")
+        }
+    }
+
+    @ViewBuilder private var editor: some View {
+        if balance, let tab, tab.mode == "stream" {
             HStack(spacing:3) {
                 Slider(value:Binding(get:{Double(tab.balance)},set:{state.balance(tab,Int($0))}),in:-100...100)
                     .controlSize(.mini).accessibilityLabel("Sol ve sağ dengesi")
@@ -231,7 +282,7 @@ struct Widget:View {
     private var motion:Animation? { reduced ? nil : .smooth(duration:0.2) }
     var body:some View {
         VStack(spacing:0) {
-            if state.systemShown {Track(state:state,tab:nil)}
+            if state.systemShown {Track(state:state,row:.output)}
             if !state.warning.isEmpty {
                 HStack {
                     Text(state.warning).font(.system(size:11)).lineLimit(3)
@@ -241,15 +292,15 @@ struct Widget:View {
             }
             if state.displayed.isEmpty {
                 HStack {
-                    Text(!state.connected ? "Chrome bekleniyor" : state.query.isEmpty ?
-                         (state.all ? "Açık web sekmesi yok":"Sesli veya ayarlı sekme yok") : "Sekme bulunamadı")
+                    Text(!state.query.isEmpty ? "Sonuç bulunamadı" : !state.all ?
+                         "Sesli veya ayarlı kaynak yok" : !state.connected ?
+                         "Ses çalan uygulama yok" : "Açık uygulama veya sekme yok")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if !state.connected {Text("⌥⇧V")}
-                    else if !state.all && !state.searching {Button("Tümü"){state.all=true}.buttonStyle(.plain)}
+                    if !state.all && !state.searching {Button("Tümü"){state.all=true}.buttonStyle(.plain)}
                 }.font(.system(size:12)).frame(height:PanelGeometry.rowHeight)
             } else {
-                tabList
+                sourceList
             }
             footer.frame(height:PanelGeometry.bottom-6).padding(.bottom,6)
         }
@@ -274,7 +325,7 @@ struct Widget:View {
         let portion = min(1,max(0,height / PanelGeometry.rowHeight - CGFloat(index)))
         return 1 - (1-portion)*(1-portion)
     }
-    private var tabList: some View {
+    private var sourceList: some View {
         ScrollViewReader { reader in
             GeometryReader { viewport in
                 let height = viewport.size.height
@@ -283,10 +334,10 @@ struct Widget:View {
                 let rows = closing ? state.visible : state.displayed
                 ScrollView(.vertical) {
                     LazyVStack(spacing:0) {
-                        ForEach(rows.enumerated(),id:\.element.id) { index,tab in
+                        ForEach(rows.enumerated(),id:\.element.id) { index,row in
                             let amount = reveal(index,height:height)
-                            Track(state:state,tab:tab)
-                                .id(tab.id)
+                            Track(state:state,row:row)
+                                .id(row.id)
                                 .opacity(amount)
                                 .offset(y:7*(1-amount))
                                 .allowsHitTesting(!closing || index < PanelGeometry.compactRows)
@@ -334,7 +385,7 @@ struct Widget:View {
         HStack(spacing:6) {
             if state.searching {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("Sekme ara",text:$state.query).textFieldStyle(.plain).focused($field)
+                TextField("Uygulama veya sekme ara",text:$state.query).textFieldStyle(.plain).focused($field)
                 Text("\(state.visible.count)").monospacedDigit().foregroundStyle(.secondary)
                 Button {state.closeSearch()} label:{Image(systemName:"xmark.circle.fill").frame(width:24,height:24)}
                     .help("Aramayı kapat")
@@ -345,7 +396,7 @@ struct Widget:View {
                     DispatchQueue.main.async {field=true}
                 } label:{
                     Image(systemName:"magnifyingglass").frame(width:24,height:24).contentShape(Rectangle())
-                }.foregroundStyle(.secondary).help("Sekme ara").accessibilityLabel("Sekme ara")
+                }.foregroundStyle(.secondary).help("Uygulama veya sekme ara").accessibilityLabel("Uygulama veya sekme ara")
                 ZStack {
                     DragStrip(dragging:dragging).help("Paneli sürükle")
                     if state.visible.count > PanelGeometry.compactRows || state.expanded {
@@ -360,7 +411,7 @@ struct Widget:View {
     }
     private var menu:some View {
         Menu {
-            Button(state.all ? "Sesli ve ayarlı sekmeler":"Tüm sekmeleri göster"){
+            Button(state.all ? "Sesli ve ayarlı olanlar":"Tümünü göster"){
                 state.reopen()
                 state.all.toggle()
             }
