@@ -41,6 +41,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             image?.isTemplate = true
             button.image = image
             button.toolTip = "Sekme seslerini göster veya gizle"
+            button.sendAction(on: .leftMouseDown)
             button.action = #selector(toggle)
             button.target = self
         }
@@ -89,6 +90,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return panel
     }
 
+    private var statusButtonFrame: NSRect? {
+        guard let button = item?.button, let window = button.window else { return nil }
+        let rect = window.convertToScreen(button.convert(button.bounds, to:nil))
+        return rect.isEmpty ? nil : rect
+    }
+
     private func follow(_ window: NSWindow) {
         guard watchedWindow !== window else { return }
         let center = NotificationCenter.default
@@ -109,10 +116,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var anchor: NSRect?
         if detached {
             display = panel.screen ?? main
-        } else if let button = item.button, let window = button.window {
+        } else if let window = item.button?.window, let rect = statusButtonFrame {
             follow(window)
-            let rect = window.convertToScreen(button.convert(button.bounds, to:nil))
-            if !rect.isEmpty, let screen = NSScreen.screens.first(where: {
+            if let screen = NSScreen.screens.first(where: {
                 $0.frame.contains(NSPoint(x:rect.midX,y:rect.midY)) && rect.minY > $0.frame.midY
             }) {
                 display = screen
@@ -161,11 +167,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if animate {panel.alphaValue = 0}
         panel.orderFrontRegardless()
         if outsideClick == nil {
-            // The nonactivating panel need not have keyboard focus. Listen only
-            // while open. AppKit delivers our own controls and menus locally.
+            // The system can report a status-item press as a global click too.
+            // Let the button own that press, even when the panel was dragged.
             outsideClick = NSEvent.addGlobalMonitorForEvents(
                 matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]
-            ) { [weak self] _ in self?.dismissImmediately() }
+            ) { [weak self] event in
+                guard let self else { return }
+                self.handleOutsidePress(at:NSEvent.mouseLocation, primary:event.type == .leftMouseDown)
+            }
         }
         if animate {
             NSAnimationContext.runAnimationGroup { context in
@@ -182,6 +191,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         state.setPanelVisible(true)
         state.send("list")
+    }
+
+    private func handleOutsidePress(at point:NSPoint, primary:Bool) {
+        guard PanelGeometry.shouldDismiss(at:point, primary:primary, button:statusButtonFrame) else { return }
+        dismissImmediately()
     }
 
     private func stopWatchingClicks() {

@@ -63,7 +63,7 @@ Otomatik başlatmak için **Sistem Ayarları → Genel → Oturum Açma Öğeler
 
 | İşlem | Nasıl yapılır? |
 | --- | --- |
-| Paneli aç veya gizle | Menü çubuğundaki sürgü simgesine tıkla. Panelin dışına tıklayınca veya Chrome’da sekme değiştirince panel kapanır. Ses ayarların korunur. |
+| Paneli aç veya gizle | Menü çubuğundaki sürgü simgesine bir kez tıkla, panel açılır. Aynı simgeye tekrar tıkla, panel kapanır. Panelin dışına tıklayınca veya Chrome’da sekme değiştirince panel kapanır. Ses ayarların korunur. |
 | Tek sekmeyi sustur veya geri aç | Satırın sağındaki hoparlöre ya da hareketli ses dalgasına tıkla. |
 | Bir sekmeyi listenin başında tut | Satıra sağ tıkla ve **Üste sabitle** seç. |
 | Aynı sitedeki iki sekmeyi ayırt et | Numaralı site adının üzerinde bekle. Açılan ipucunda tam başlığı görürsün. |

@@ -9,6 +9,12 @@ enum PanelGeometry {
     static let compactRows = 3
     static let maxRows = 9
 
+    // The status item handles its own primary click. A second dismissal for
+    // that same press would hide the panel before its toggle action runs.
+    static func shouldDismiss(at point:CGPoint, primary:Bool, button:CGRect?) -> Bool {
+        !(primary && button?.contains(point) == true)
+    }
+
     /// AppKit coordinates. The top edge is invariant when rows expand downwards.
     static func frame(in visible: CGRect, button: CGRect?, detached: CGRect? = nil,
                       height: CGFloat) -> CGRect {

@@ -10,6 +10,11 @@ import CoreGraphics
         for origin in [CGPoint.zero, CGPoint(x:-1600,y:-300), CGPoint(x:1200,y:640)] {
             let screen = CGRect(origin:origin,size:CGSize(width:1440,height:875))
             let anchor = CGRect(x:screen.maxX-355,y:screen.maxY+2,width:24,height:23)
+            let icon = CGPoint(x:anchor.midX,y:anchor.midY)
+            precondition(!PanelGeometry.shouldDismiss(at:icon,primary:true,button:anchor))
+            precondition(PanelGeometry.shouldDismiss(at:icon,primary:false,button:anchor))
+            precondition(PanelGeometry.shouldDismiss(at:icon,primary:true,button:nil))
+            precondition(PanelGeometry.shouldDismiss(at:CGPoint(x:anchor.maxX+1,y:anchor.midY),primary:true,button:anchor))
             let normal = PanelGeometry.frame(in:screen,button:anchor,height:compact)
             precondition(normal.size == CGSize(width:306,height:139))
             precondition(normal.midX == anchor.midX && normal.maxY == screen.maxY - 5)
@@ -30,6 +35,6 @@ import CoreGraphics
             precondition(detached.minX == dragged.minX && detached.maxY == dragged.maxY)
             precondition(PanelGeometry.frame(in:screen,button:nil,height:compact).midX == screen.midX)
         }
-        print("PASS · Üç ve dokuz satır, sabit üst kenar, üç ekran ve sürükleme")
+        print("PASS · Simge ve dış tıklamalar, üç ve dokuz satır, sabit üst kenar, üç ekran ve sürükleme")
     }
 }
